@@ -25,30 +25,15 @@
     },
     {
       "sport": "mens-basketball",
-      "eventId": "401916298",
+      "eventId": "401920310",
       "gameDates": [
-        "2026-11-16"
+        "2026-11-28"
       ],
       "gameNumbers": [
         1
       ],
       "kind": "web",
-      "url": "https://gooz.aapmains.net/new-stream-embed/60265?ad=111",
-      "allowInsecureHttp": false,
-      "trustedHosts": [],
-      "source": "pipeline"
-    },
-    {
-      "sport": "mens-basketball",
-      "eventId": "401921816",
-      "gameDates": [
-        "2026-11-18"
-      ],
-      "gameNumbers": [
-        1
-      ],
-      "kind": "web",
-      "url": "https://gooz.aapmains.net/new-stream-embed/60431?ad=111",
+      "url": "https://gooz.aapmains.net/new-stream-embed/61276?ad=111",
       "allowInsecureHttp": false,
       "trustedHosts": [],
       "source": "pipeline"
