@@ -10,10 +10,11 @@ import { HubScreen } from './hub/HubScreen';
 import type { TeamKey } from './leagues/types.ts';
 import { deleteLogo } from './logos/logoStore';
 import { TeamPickerScreen, type PickerStart } from './picker/TeamPickerScreen';
-import { findTile, hasModule, YOUTUBE_TV_MODULE } from './selection/ops.ts';
+import { findTile, hasModule, YOUTUBE_MODULE, YOUTUBE_TV_MODULE } from './selection/ops.ts';
 import { removeSourcesCache, useSelectionStore } from './selection/store';
 import { TeamScreen } from './team/TeamScreen';
 import { TvLocationScreen } from './tvLocation/TvLocationScreen';
+import { YouTubeScreen } from './youtube/YouTubeScreen';
 
 // Held until the selection has loaded, so a family phone never flashes the fresh-install hub.
 SplashScreen.preventAutoHideAsync().catch(() => undefined);
@@ -22,7 +23,8 @@ type Route =
   | { name: 'hub' }
   | { name: 'team'; tileKey: TeamKey }
   | { name: 'picker'; start?: PickerStart }
-  | { name: 'tv-location' };
+  | { name: 'tv-location' }
+  | { name: 'youtube' };
 
 export default function App() {
   const store = useSelectionStore();
@@ -54,6 +56,8 @@ export default function App() {
           <TeamScreen key={tile.key} onBack={openHub} tile={tile} />
         ) : route.name === 'tv-location' ? (
           <TvLocationScreen onBackToMenu={openHub} />
+        ) : route.name === 'youtube' ? (
+          <YouTubeScreen onBackToMenu={openHub} />
         ) : route.name === 'picker' ? (
           <TeamPickerScreen
             applyChange={store.apply}
@@ -71,10 +75,12 @@ export default function App() {
             onOpenPicker={() => setRoute({ name: 'picker' })}
             onOpenTeam={(tileKey) => setRoute({ name: 'team', tileKey })}
             onOpenTvLocation={() => setRoute({ name: 'tv-location' })}
+            onOpenYouTube={() => setRoute({ name: 'youtube' })}
             onTileRemoved={clearTileData}
             readOnly={store.readOnly}
             retryLoad={store.reload}
             showTvTile={hasModule(store.selection, YOUTUBE_TV_MODULE)}
+            showYouTubeTile={hasModule(store.selection, YOUTUBE_MODULE)}
             tiles={store.selection.tiles}
           />
         )}

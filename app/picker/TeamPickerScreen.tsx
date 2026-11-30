@@ -23,6 +23,7 @@ import {
   MAX_TEAM_TILES,
   refreshTeamRefs,
   setSchoolSports,
+  YOUTUBE_MODULE,
   YOUTUBE_TV_MODULE,
 } from '../selection/ops.ts';
 import type { SelectionChange } from '../selection/store';
@@ -53,6 +54,11 @@ const CUSTOM_MODULES: readonly { description: string; key: ModuleKey; label: str
     description: 'Sets the location YouTube TV uses. Needs a YouTube TV account.',
     key: YOUTUBE_TV_MODULE,
     label: 'YouTube TV',
+  },
+  {
+    description: 'YouTube without ads or Shorts.',
+    key: YOUTUBE_MODULE,
+    label: 'YouTube',
   },
 ];
 

@@ -16,7 +16,14 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { TeamKey } from '../leagues/types.ts';
 import { backfillLogos } from '../logos/logoStore';
 import { TeamLogo } from '../logos/TeamLogo';
-import { moveTile, removeModule, removeTile, YOUTUBE_TV_MODULE } from '../selection/ops.ts';
+import {
+  moveTile,
+  removeModule,
+  removeTile,
+  YOUTUBE_MODULE,
+  YOUTUBE_TV_MODULE,
+} from '../selection/ops.ts';
+import type { ModuleKey } from '../selection/types.ts';
 import type { SelectionChange } from '../selection/store';
 import type { Tile } from '../selection/types.ts';
 import {
@@ -58,10 +65,12 @@ export function HubScreen({
   onOpenPicker,
   onOpenTeam,
   onOpenTvLocation,
+  onOpenYouTube,
   onTileRemoved,
   readOnly,
   retryLoad,
   showTvTile,
+  showYouTubeTile,
   tiles,
 }: {
   applyChange: (change: SelectionChange) => Promise<boolean>;
@@ -69,10 +78,12 @@ export function HubScreen({
   onOpenPicker: () => void;
   onOpenTeam: (key: TeamKey) => void;
   onOpenTvLocation: () => void;
+  onOpenYouTube: () => void;
   onTileRemoved: (key: TeamKey) => void;
   readOnly: boolean;
   retryLoad: () => Promise<boolean>;
   showTvTile: boolean;
+  showYouTubeTile: boolean;
   tiles: readonly Tile[];
 }) {
   const [size, setSize] = useState<{ height: number; width: number } | undefined>();
@@ -349,10 +360,10 @@ export function HubScreen({
     [applyTileChange, onTileRemoved, setOverlayOpen],
   );
 
-  const confirmRemoveTv = useCallback(() => {
+  const confirmRemoveModule = useCallback((key: ModuleKey, name: string) => {
     setOverlayOpen(true);
     Alert.alert(
-      'Remove YouTube TV?',
+      `Remove ${name}?`,
       'It will be removed from the hub. You can add it again from + under Custom modules.',
       [
         {
@@ -364,7 +375,7 @@ export function HubScreen({
           onPress: () => {
             setOverlayOpen(false);
             void applyTileChange((current, now) =>
-              removeModule(current, YOUTUBE_TV_MODULE, now),
+              removeModule(current, key, now),
             );
           },
           style: 'destructive',
@@ -416,7 +427,8 @@ export function HubScreen({
     });
 
   const busy = provisioningWarning !== undefined || updateDownloading;
-  const plusIndex = tiles.length + (showTvTile ? 1 : 0);
+  const youTubeIndex = tiles.length + (showTvTile ? 1 : 0);
+  const plusIndex = youTubeIndex + (showYouTubeTile ? 1 : 0);
   const layout = size
     ? hubLayout({
         cells: plusIndex + 1,
@@ -491,8 +503,12 @@ export function HubScreen({
                   }
                   hint="Opens the YouTube TV location setup"
                   label="TV Location"
-                  onAccessibilityAction={readOnly ? undefined : confirmRemoveTv}
-                  onLongPress={readOnly ? undefined : confirmRemoveTv}
+                  onAccessibilityAction={
+                    readOnly ? undefined : () => confirmRemoveModule(YOUTUBE_TV_MODULE, 'YouTube TV')
+                  }
+                  onLongPress={
+                    readOnly ? undefined : () => confirmRemoveModule(YOUTUBE_TV_MODULE, 'YouTube TV')
+                  }
                   onPress={onOpenTvLocation}
                   size={layout.tile}
                 >
@@ -503,6 +519,31 @@ export function HubScreen({
                   />
                 </HubTile>,
                 'tv-location',
+              ),
+            ]
+          : []),
+        ...(showYouTubeTile
+          ? [
+              cell(
+                youTubeIndex,
+                <HubTile
+                  accessibilityActions={
+                    readOnly ? undefined : [{ label: 'Remove from hub', name: 'remove' }]
+                  }
+                  hint="Opens YouTube without ads or Shorts"
+                  label="YouTube"
+                  onAccessibilityAction={
+                    readOnly ? undefined : () => confirmRemoveModule(YOUTUBE_MODULE, 'YouTube')
+                  }
+                  onLongPress={
+                    readOnly ? undefined : () => confirmRemoveModule(YOUTUBE_MODULE, 'YouTube')
+                  }
+                  onPress={onOpenYouTube}
+                  size={layout.tile}
+                >
+                  <YouTubeTileContent size={layout.tile} />
+                </HubTile>,
+                'youtube',
               ),
             ]
           : []),
@@ -596,6 +637,32 @@ export function HubScreen({
 
 const LOGO_RADIUS_RATIO = 34 / 210;
 
+function YouTubeTileContent({ size }: { size: number }) {
+  const mark = size * 0.22;
+  return (
+    <View style={[styles.fill, styles.youTubeTile]}>
+      <View
+        style={[
+          styles.youTubeBadge,
+          { borderRadius: size * 0.12, height: size * 0.44, width: size * 0.62 },
+        ]}
+      >
+        <View
+          style={{
+            borderBottomColor: 'transparent',
+            borderBottomWidth: mark / 2,
+            borderLeftColor: '#FFFFFF',
+            borderLeftWidth: mark * 0.9,
+            borderTopColor: 'transparent',
+            borderTopWidth: mark / 2,
+            marginLeft: mark * 0.15,
+          }}
+        />
+      </View>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   absolute: {
     position: 'absolute',
@@ -606,6 +673,16 @@ const styles = StyleSheet.create({
   fill: {
     height: '100%',
     width: '100%',
+  },
+  youTubeBadge: {
+    alignItems: 'center',
+    backgroundColor: '#FF0033',
+    justifyContent: 'center',
+  },
+  youTubeTile: {
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    justifyContent: 'center',
   },
   menuLogo: {
     position: 'absolute',

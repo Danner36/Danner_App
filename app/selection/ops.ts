@@ -5,6 +5,8 @@ import type { ModuleKey, ProTile, SchoolTile, SelectionV1, Tile } from './types.
 
 export const MAX_TEAM_TILES = 30;
 export const YOUTUBE_TV_MODULE: ModuleKey = 'youtube-tv';
+export const YOUTUBE_MODULE: ModuleKey = 'youtube';
+export const MODULE_KEYS: readonly ModuleKey[] = [YOUTUBE_TV_MODULE, YOUTUBE_MODULE];
 
 export type MoveDirection = 'front' | 'earlier' | 'later';
 

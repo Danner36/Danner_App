@@ -1,0 +1,511 @@
+// Page script for the YouTube module. It runs at document start on youtube.com hosts and
+// removes ads and Shorts before the page draws them:
+// - ad fields are pruned from every player and feed response (inline data, JSON.parse,
+//   fetch, and XHR), so the player never schedules an ad break;
+// - ad and tracking requests resolve empty;
+// - an ad the player still shows (one stitched into the stream) is muted, skipped to its
+//   end, or skipped with the player's own button;
+// - a style sheet hides ad slots, promoted cards, Shorts shelves and the Shorts tab;
+// - a Shorts link opens the same video in the normal watch page.
+// `window.__DANNER_YT_SHIELD__` counts each action so a harness can read it.
+
+export const SHIELD_SOURCE = 'danner-youtube';
+
+export const YOUTUBE_SHIELD = `
+(function () {
+  var host = window.location.hostname;
+  if (host !== 'youtube.com' && !/\\.youtube\\.com$/.test(host)) {
+    return;
+  }
+  if (window.__DANNER_YT_SHIELD__) {
+    return;
+  }
+  var stats = { blocked: 0, hidden: 0, pruned: 0, shorts: 0, skipped: 0, version: 1 };
+  window.__DANNER_YT_SHIELD__ = stats;
+
+  var AD_KEYS = ['adPlacements', 'adSlots', 'playerAds', 'adBreakHeartbeatParams', 'adBreakParams', 'upsellDialogRenderer'];
+  var AD_ITEM_KEYS = [
+    'adSlotRenderer',
+    'promotedSparklesWebRenderer',
+    'promotedSparklesTextSearchRenderer',
+    'promotedVideoRenderer',
+    'searchPyvRenderer',
+    'displayAdRenderer',
+    'bannerPromoRenderer',
+    'statementBannerRenderer',
+    'mealbarPromoRenderer',
+    'brandVideoShelfRenderer',
+    'brandVideoSingletonRenderer',
+    'merchandiseShelfRenderer',
+    'adPlacementRenderer'
+  ];
+  var MARKER = /"(adPlacements|upsellDialogRenderer|adSlots|playerAds|adSlotRenderer|promotedSparkles|promotedVideoRenderer|searchPyvRenderer|displayAdRenderer|bannerPromoRenderer|statementBannerRenderer|mealbarPromoRenderer|adClientParams|brandVideo|merchandiseShelfRenderer|adBreakHeartbeatParams)"/;
+  var DATA_URL = /\\/youtubei\\/v1\\/(player|next|browse|search|reel|get_watch|guide|navigation\\/resolve_url)|\\/(watch|playlist)\\?|[?&]pbj=1/;
+  var AD_URL = /\\/pagead\\/|\\/api\\/stats\\/ads|\\/ptracking|\\/get_midroll_|doubleclick\\.net|googleadservices\\.com|googlesyndication\\.com|\\/youtubei\\/v1\\/player\\/ad_break|\\/pcs\\/activeview|\\/ad_data_204|\\/generate_204\\?.*ad_/;
+
+  function hasAdItem(value) {
+    if (!value || typeof value !== 'object') {
+      return false;
+    }
+    for (var i = 0; i < AD_ITEM_KEYS.length; i += 1) {
+      if (Object.prototype.hasOwnProperty.call(value, AD_ITEM_KEYS[i])) {
+        return true;
+      }
+    }
+    var rich = value.richItemRenderer && value.richItemRenderer.content;
+    if (rich && hasAdItem(rich)) {
+      return true;
+    }
+    var reel = value.command && value.command.reelWatchEndpoint;
+    if (reel && reel.adClientParams && reel.adClientParams.isAd) {
+      return true;
+    }
+    return false;
+  }
+
+  function prune(value, depth) {
+    if (!value || typeof value !== 'object' || depth > 60) {
+      return value;
+    }
+    if (Array.isArray(value)) {
+      for (var i = value.length - 1; i >= 0; i -= 1) {
+        if (hasAdItem(value[i])) {
+          value.splice(i, 1);
+          stats.pruned += 1;
+        } else {
+          prune(value[i], depth + 1);
+        }
+      }
+      return value;
+    }
+    for (var k = 0; k < AD_KEYS.length; k += 1) {
+      if (Object.prototype.hasOwnProperty.call(value, AD_KEYS[k])) {
+        try {
+          delete value[AD_KEYS[k]];
+          stats.pruned += 1;
+        } catch (_) {}
+      }
+    }
+    for (var key in value) {
+      if (Object.prototype.hasOwnProperty.call(value, key)) {
+        var child = value[key];
+        if (child && typeof child === 'object') {
+          prune(child, depth + 1);
+        }
+      }
+    }
+    return value;
+  }
+
+  function pruneText(text) {
+    if (typeof text !== 'string' || !MARKER.test(text)) {
+      return text;
+    }
+    var prefix = '';
+    var body = text;
+    var guard = /^\\)\\]\\}'\\s*/.exec(text);
+    if (guard) {
+      prefix = guard[0];
+      body = text.slice(prefix.length);
+    }
+    try {
+      return prefix + JSON.stringify(prune(nativeParse(body), 0));
+    } catch (_) {
+      stats.pruned += 1;
+      return text
+        .replace(/"adPlacements"/g, '"no_ads"')
+        .replace(/"adSlots"/g, '"no_ads"')
+        .replace(/"playerAds"/g, '"no_ads"');
+    }
+  }
+
+  var nativeParse = JSON.parse;
+  JSON.parse = function (text, reviver) {
+    var result = nativeParse.apply(this, arguments);
+    if (typeof text === 'string' && result && typeof result === 'object' && MARKER.test(text)) {
+      prune(result, 0);
+    }
+    return result;
+  };
+
+  ['ytInitialPlayerResponse', 'ytInitialData', 'playerResponse'].forEach(function (name) {
+    var current = window[name];
+    if (current && typeof current === 'object') {
+      prune(current, 0);
+    }
+    try {
+      Object.defineProperty(window, name, {
+        configurable: true,
+        enumerable: true,
+        get: function () {
+          return current;
+        },
+        set: function (next) {
+          current = next && typeof next === 'object' ? prune(next, 0) : next;
+        }
+      });
+    } catch (_) {}
+  });
+
+  function urlOf(input) {
+    try {
+      if (typeof input === 'string') {
+        return input;
+      }
+      if (input && typeof input.url === 'string') {
+        return input.url;
+      }
+      return String(input);
+    } catch (_) {
+      return '';
+    }
+  }
+
+  var nativeFetch = window.fetch;
+  if (typeof nativeFetch === 'function') {
+    window.fetch = function (input, init) {
+      var url = urlOf(input);
+      if (AD_URL.test(url)) {
+        stats.blocked += 1;
+        return Promise.resolve(new Response('', { status: 204 }));
+      }
+      var pending = nativeFetch.apply(this, arguments);
+      if (!DATA_URL.test(url)) {
+        return pending;
+      }
+      return pending.then(function (response) {
+        if (!response || !response.ok) {
+          return response;
+        }
+        return response.clone().text().then(function (text) {
+          var next = pruneText(text);
+          if (next === text) {
+            return response;
+          }
+          var replaced = new Response(next, {
+            headers: response.headers,
+            status: response.status,
+            statusText: response.statusText
+          });
+          try {
+            Object.defineProperties(replaced, {
+              redirected: { value: response.redirected },
+              type: { value: response.type },
+              url: { value: response.url }
+            });
+          } catch (_) {}
+          return replaced;
+        }, function () {
+          return response;
+        });
+      });
+    };
+  }
+
+  var xhrProto = window.XMLHttpRequest && window.XMLHttpRequest.prototype;
+  if (xhrProto) {
+    var nativeOpen = xhrProto.open;
+    var nativeSend = xhrProto.send;
+    xhrProto.open = function (method, url) {
+      this.__dannerUrl = urlOf(url);
+      return nativeOpen.apply(this, arguments);
+    };
+    xhrProto.send = function () {
+      if (this.__dannerUrl && AD_URL.test(this.__dannerUrl)) {
+        stats.blocked += 1;
+        var request = this;
+        try {
+          Object.defineProperty(request, 'readyState', { configurable: true, value: 4 });
+          Object.defineProperty(request, 'status', { configurable: true, value: 204 });
+        } catch (_) {}
+        setTimeout(function () {
+          try {
+            request.dispatchEvent(new Event('readystatechange'));
+            request.dispatchEvent(new Event('load'));
+            request.dispatchEvent(new Event('loadend'));
+          } catch (_) {}
+        }, 0);
+        return undefined;
+      }
+      return nativeSend.apply(this, arguments);
+    };
+    ['responseText', 'response'].forEach(function (name) {
+      var descriptor = Object.getOwnPropertyDescriptor(xhrProto, name);
+      if (!descriptor || !descriptor.get) {
+        return;
+      }
+      Object.defineProperty(xhrProto, name, {
+        configurable: true,
+        enumerable: descriptor.enumerable,
+        get: function () {
+          var value = descriptor.get.call(this);
+          if (this.readyState !== 4 || !this.__dannerUrl || !DATA_URL.test(this.__dannerUrl)) {
+            return value;
+          }
+          if (this.__dannerCache && this.__dannerCache.raw === value) {
+            return this.__dannerCache.next;
+          }
+          var next = value;
+          if (typeof value === 'string') {
+            next = pruneText(value);
+          } else if (value && typeof value === 'object' && !(value instanceof ArrayBuffer) && !(value instanceof Blob)) {
+            next = prune(value, 0);
+          }
+          this.__dannerCache = { next: next, raw: value };
+          return next;
+        }
+      });
+    });
+  }
+
+  if (navigator.sendBeacon) {
+    var nativeBeacon = navigator.sendBeacon.bind(navigator);
+    navigator.sendBeacon = function (url) {
+      if (AD_URL.test(urlOf(url))) {
+        stats.blocked += 1;
+        return true;
+      }
+      return nativeBeacon.apply(navigator, arguments);
+    };
+  }
+
+  var HIDE = [
+    'ad-slot-renderer',
+    'ytm-ad-slot-renderer',
+    'ytm-companion-ad-renderer',
+    'ytm-companion-slot',
+    'ytm-promoted-sparkles-web-renderer',
+    'ytm-promoted-sparkles-text-search-renderer',
+    'ytm-promoted-video-renderer',
+    'ytm-search-pyv-renderer',
+    'ytm-display-ad-renderer',
+    'ytm-banner-promo-renderer',
+    'ytm-mealbar-promo-renderer',
+    'ytm-statement-banner-renderer',
+    'ytm-paid-content-overlay-renderer',
+    'ytm-merch-shelf-renderer',
+    'ytm-brand-video-shelf-renderer',
+    'ytm-brand-video-singleton-renderer',
+    'ytm-rich-item-renderer:has(> ad-slot-renderer)',
+    'ytm-rich-item-renderer:has(ytm-ad-slot-renderer)',
+    'ytm-item-section-renderer:has(> lazy-list > ad-slot-renderer:only-child)',
+    '.ytp-ad-module',
+    '.ytp-ad-overlay-container',
+    '.ytp-ad-player-overlay',
+    '.ytp-featured-product',
+    '.ytp-suggested-action',
+    'ytm-engagement-panel-section-list-renderer[target-id="engagement-panel-ads"]',
+    'ytm-enforcement-message-view-model',
+    'ytm-upsell-dialog-renderer',
+    'ytm-mealbar.mealbar-promo-renderer',
+    'a[href^="intent:"]',
+    'ytm-button-renderer:has(a[href^="intent:"])',
+    'ytm-button-renderer:has(a[href*="open_app"])',
+    'ytm-button-renderer:has(a[href*="apps.apple.com"])',
+    'ytm-reel-shelf-renderer',
+    'ytm-shorts-lockup-view-model',
+    'ytm-shorts-lockup-view-model-v2',
+    'ytm-rich-section-renderer:has(ytm-reel-shelf-renderer)',
+    'ytm-rich-section-renderer:has(ytm-shorts-lockup-view-model)',
+    'ytm-rich-section-renderer:has(ytm-shorts-lockup-view-model-v2)',
+    'grid-shelf-view-model:has(ytm-shorts-lockup-view-model)',
+    'grid-shelf-view-model:has(ytm-shorts-lockup-view-model-v2)',
+    'ytm-rich-item-renderer:has(a[href^="/shorts/"])',
+    'ytm-video-with-context-renderer:has(a[href^="/shorts/"])',
+    'ytm-compact-video-renderer:has(a[href^="/shorts/"])',
+    'ytm-pivot-bar-item-renderer:has(.pivot-shorts)',
+    'ytm-pivot-bar-item-renderer:has([class*="shorts" i])',
+    'ytm-chip-cloud-chip-renderer:has(a[href*="/shorts"])'
+  ];
+  // One rule per selector, so a selector this engine cannot parse drops only itself.
+  var css = HIDE.map(function (selector) {
+    return selector + ' { display: none !important; }';
+  }).join('\\n');
+
+  function ensureStyle() {
+    var root = document.head || document.documentElement;
+    if (!root || document.getElementById('danner-yt-shield')) {
+      return;
+    }
+    var style = document.createElement('style');
+    style.id = 'danner-yt-shield';
+    style.textContent = css;
+    root.appendChild(style);
+  }
+  ensureStyle();
+  document.addEventListener('DOMContentLoaded', ensureStyle);
+
+  function shortsId(path) {
+    var match = /^\\/shorts\\/([A-Za-z0-9_-]{6,})/.exec(path || '');
+    return match ? match[1] : undefined;
+  }
+
+  function watchUrl(id) {
+    return '/watch?v=' + id;
+  }
+
+  function leaveShorts() {
+    var id = shortsId(window.location.pathname);
+    if (id) {
+      stats.shorts += 1;
+      window.location.replace(watchUrl(id));
+      return true;
+    }
+    return false;
+  }
+  leaveShorts();
+
+  ['pushState', 'replaceState'].forEach(function (name) {
+    var native = history[name];
+    history[name] = function (state, title, url) {
+      if (url) {
+        var target;
+        try {
+          target = new URL(String(url), window.location.href);
+        } catch (_) {}
+        var id = target && shortsId(target.pathname);
+        if (id) {
+          stats.shorts += 1;
+          window.location.assign(watchUrl(id));
+          return undefined;
+        }
+      }
+      return native.apply(this, arguments);
+    };
+  });
+
+  document.addEventListener('click', function (event) {
+    var node = event.target;
+    while (node && node !== document) {
+      if (node.tagName === 'A' && node.getAttribute('href')) {
+        var id;
+        try {
+          id = shortsId(new URL(node.getAttribute('href'), window.location.href).pathname);
+        } catch (_) {}
+        if (id) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          stats.shorts += 1;
+          window.location.assign(watchUrl(id));
+        }
+        return;
+      }
+      node = node.parentNode;
+    }
+  }, true);
+  window.addEventListener('popstate', leaveShorts);
+
+  var SKIP_BUTTONS = '.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button, .ytp-ad-skip-button-container button, .ytp-ad-skip-button-slot button';
+  var restore;
+
+  function handleAd() {
+    var player = document.querySelector('.html5-video-player');
+    var video = player && player.querySelector('video');
+    var showing = !!player && (player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting'));
+    if (!video) {
+      return;
+    }
+    if (showing) {
+      if (!restore) {
+        restore = { muted: video.muted, rate: video.playbackRate };
+        stats.skipped += 1;
+      }
+      video.muted = true;
+      try {
+        video.playbackRate = 16;
+      } catch (_) {}
+      if (isFinite(video.duration) && video.duration > 0 && video.currentTime < video.duration - 0.1) {
+        try {
+          video.currentTime = video.duration;
+        } catch (_) {}
+      }
+      var button = document.querySelector(SKIP_BUTTONS);
+      if (button) {
+        button.click();
+      }
+    } else if (restore) {
+      video.muted = restore.muted;
+      video.playbackRate = restore.rate === 16 ? 1 : restore.rate;
+      restore = undefined;
+    }
+  }
+
+  // A prompt to open the YouTube app is closed with its own close control, else hidden, and
+  // the video it paused resumes.
+  var PROMPTS = '[role="dialog"], dialog, tp-yt-paper-dialog, ytm-dialog, ytm-bottom-sheet-renderer, .YtWebScrimDialogContainer, .bottom-sheet-container, ytm-popup-container > *';
+  var APP_LINK = 'a[href^="intent:"], a[href*="open_app"], a[href*="apps.apple.com"], a[href^="youtube:"], a[href^="vnd.youtube"]';
+  var APP_TEXT = /Watch in (the )?YouTube app|Open (the )?(YouTube )?app|Get the best experience/i;
+
+  function dismissAppPrompts() {
+    var dismissed = false;
+    var prompts = document.querySelectorAll(PROMPTS);
+    for (var i = 0; i < prompts.length; i += 1) {
+      var prompt = prompts[i];
+      if (prompt.getAttribute('data-danner-hidden') || prompt.getBoundingClientRect().height === 0) {
+        continue;
+      }
+      if (!prompt.querySelector(APP_LINK) && !APP_TEXT.test(prompt.textContent || '')) {
+        continue;
+      }
+      var close = prompt.querySelector('button[aria-label*="close" i], button[aria-label*="dismiss" i], [aria-label="Close"], .close-button');
+      if (close) {
+        close.click();
+      }
+      prompt.style.setProperty('display', 'none', 'important');
+      prompt.setAttribute('data-danner-hidden', '1');
+      dismissed = true;
+    }
+    if (dismissed) {
+      stats.hidden += 1;
+      var scrims = document.querySelectorAll('.YtWebScrimHost, ytm-scrim, .scrim, .ytm-bottom-sheet-overlay-renderer-container');
+      for (var s = 0; s < scrims.length; s += 1) {
+        scrims[s].style.setProperty('display', 'none', 'important');
+      }
+      var video = document.querySelector('.html5-video-player video');
+      if (video && video.paused && !video.ended && video.currentTime < 1) {
+        video.play().catch(function () {});
+      }
+    }
+  }
+
+  function countHidden() {
+    var total = 0;
+    HIDE.forEach(function (selector) {
+      try {
+        total += document.querySelectorAll(selector).length;
+      } catch (_) {}
+    });
+    stats.hidden = total;
+  }
+
+  // In-page navigation does not reach the native history state, so the page reports whether
+  // it can go back; Android hardware back reads it.
+  var reportedBack;
+  function reportBack() {
+    var canGoBack = !!(window.navigation && window.navigation.canGoBack);
+    if (canGoBack === reportedBack || !window.ReactNativeWebView) {
+      return;
+    }
+    reportedBack = canGoBack;
+    try {
+      window.ReactNativeWebView.postMessage(JSON.stringify({ canGoBack: canGoBack, source: 'danner-youtube' }));
+    } catch (_) {}
+  }
+
+  setInterval(function () {
+    ensureStyle();
+    handleAd();
+    leaveShorts();
+    reportBack();
+    try {
+      dismissAppPrompts();
+    } catch (_) {}
+  }, 250);
+  setInterval(function () {
+    try {
+      countHidden();
+    } catch (_) {}
+  }, 2000);
+})();
+true;
+`;
