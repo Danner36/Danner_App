@@ -2,7 +2,7 @@
 
 Shared Expo SDK 57 `Danner Apps` project for Android and iPhone.
 
-`App.tsx` is the thin shell: SafeArea, status bar, the splash hold until the selection has loaded, and a route among the hub, a team screen, the picker, and TV Location. Product screens live in sibling folders.
+`App.tsx` is the thin shell: SafeArea, status bar, the splash hold until the selection has loaded, and a route among the hub, a team screen, the picker, TV Location, and YouTube. Product screens live in sibling folders.
 
 ## Folders
 
@@ -16,6 +16,7 @@ Shared Expo SDK 57 `Danner Apps` project for Android and iPhone.
 - `scoreboards/` is the baseball board, the period board, and `basketball/`, the arena board with pure layout, text, color, and model-type modules.
 - `selection/` holds the tile types, the three presets, the tile operations, loading and migration, seeding, and the on-phone store.
 - `tvLocation/` is the four-step YouTube TV location flow and bundled map.
+- `youtube/` is the YouTube custom module: mobile YouTube in a WebView with ads and Shorts removed.
 - `modules/` holds native Expo modules only, not product screens.
 - `assets/` holds the Danner and YouTube TV logos, splash art, and the generated offline map HTML. Team logos are not bundled; `logos/` downloads them from the ESPN URLs in the catalog.
 - `scripts/` rebuilds the offline map data.

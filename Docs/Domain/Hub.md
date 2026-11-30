@@ -20,6 +20,8 @@ A long press opens the tile actions: `Move to front`, `Move earlier`, `Move late
 
 A long press on YouTube TV asks to remove it. Removing it takes only the tile off the hub: its saved locations and Google sign-in stay on the phone, and it is added back from `+` under `Custom modules`.
 
+YouTube follows TV Location when it has been added from `Custom modules`. Its tile is a white play mark on red, labelled `YouTube`; a long press asks to remove it, and removing it takes only the tile off the hub.
+
 The update prompt does not appear while a team screen, the picker, TV Location, the tile actions, or a confirmation is open.
 
 ## Grid

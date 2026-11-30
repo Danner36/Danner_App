@@ -1,0 +1,204 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  BackHandler,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { WebView } from 'react-native-webview';
+import type {
+  ShouldStartLoadRequest,
+  WebViewMessageEvent,
+  WebViewNavigation,
+} from 'react-native-webview/lib/WebViewTypes';
+import { isAllowedYouTubeUrl, shortsWatchUrl, YOUTUBE_HOME } from './navigation.ts';
+import { SHIELD_SOURCE, YOUTUBE_SHIELD } from './shieldInjection.ts';
+
+// A development build can attach Chrome DevTools to this WebView for the harness.
+const DEBUGGABLE = process.env.EXPO_PUBLIC_WEBVIEW_DEBUG === '1';
+// In that build only, the harness can turn the shield off for a tab to measure what YouTube
+// serves without it.
+const SHIELD = DEBUGGABLE
+  ? `try { if (sessionStorage.getItem('danner-shield-off') === '1') { window.__DANNER_YT_SHIELD__ = { off: true }; } } catch (_) {}\n${YOUTUBE_SHIELD}`
+  : YOUTUBE_SHIELD;
+
+export function YouTubeScreen({ onBackToMenu }: { onBackToMenu: () => void }) {
+  const webViewRef = useRef<WebView>(null);
+  const nativeCanGoBack = useRef(false);
+  const pageCanGoBack = useRef(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      // The page's own history holds its in-page entries, which the native back list skips.
+      if (pageCanGoBack.current) {
+        webViewRef.current?.injectJavaScript('history.back(); true;');
+      } else if (nativeCanGoBack.current) {
+        webViewRef.current?.goBack();
+      } else {
+        onBackToMenu();
+      }
+      return true;
+    });
+    return () => subscription.remove();
+  }, [onBackToMenu]);
+
+  const onNavigationStateChange = useCallback((state: WebViewNavigation) => {
+    nativeCanGoBack.current = state.canGoBack;
+  }, []);
+
+  const onMessage = useCallback((event: WebViewMessageEvent) => {
+    try {
+      const message = JSON.parse(event.nativeEvent.data) as { canGoBack?: unknown; source?: unknown };
+      if (message.source === SHIELD_SOURCE && typeof message.canGoBack === 'boolean') {
+        pageCanGoBack.current = message.canGoBack;
+      }
+    } catch {
+      // Messages from the page that are not the shield's are ignored.
+    }
+  }, []);
+
+  const allowNavigation = useCallback((request: ShouldStartLoadRequest) => {
+    const watch = shortsWatchUrl(request.url);
+    if (watch) {
+      webViewRef.current?.injectJavaScript(
+        `window.location.replace(${JSON.stringify(watch)}); true;`,
+      );
+      return false;
+    }
+    return isAllowedYouTubeUrl(request.url);
+  }, []);
+
+  return (
+    <View style={styles.screen}>
+      <View style={styles.header}>
+        <Pressable
+          accessibilityLabel="Return to Danner Apps"
+          accessibilityRole="button"
+          hitSlop={12}
+          onPress={onBackToMenu}
+          style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
+        >
+          <Text style={styles.backText}>‹ Apps</Text>
+        </Pressable>
+        <Text accessibilityRole="header" style={styles.title}>
+          YouTube
+        </Text>
+      </View>
+      <WebView
+        allowsBackForwardNavigationGestures
+        allowsFullscreenVideo
+        allowsInlineMediaPlayback
+        allowsPictureInPictureMediaPlayback
+        geolocationEnabled={false}
+        injectedJavaScript={SHIELD}
+        injectedJavaScriptBeforeContentLoaded={SHIELD}
+        injectedJavaScriptBeforeContentLoadedForMainFrameOnly
+        key={loadAttempt}
+        mediaPlaybackRequiresUserAction={false}
+        onMessage={onMessage}
+        onNavigationStateChange={onNavigationStateChange}
+        onShouldStartLoadWithRequest={allowNavigation}
+        originWhitelist={['*']}
+        ref={webViewRef}
+        renderError={() => (
+          <View style={styles.center}>
+            <Text style={styles.errorTitle}>YouTube did not open</Text>
+            <Text style={styles.errorText}>Check that this phone is online, then tap Retry.</Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setLoadAttempt((attempt) => attempt + 1)}
+              style={({ pressed }) => [styles.retry, pressed && styles.pressed]}
+            >
+              <Text style={styles.retryText}>Retry</Text>
+            </Pressable>
+          </View>
+        )}
+        renderLoading={() => (
+          <View style={styles.center}>
+            <ActivityIndicator color="#1F6F55" size="large" />
+          </View>
+        )}
+        setSupportMultipleWindows={false}
+        sharedCookiesEnabled
+        source={{ uri: YOUTUBE_HOME }}
+        startInLoadingState
+        style={styles.web}
+        webviewDebuggingEnabled={DEBUGGABLE}
+        {...(Platform.OS === 'android' ? { overScrollMode: 'never' as const } : {})}
+      />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  backButton: {
+    justifyContent: 'center',
+    minHeight: 44,
+    paddingRight: 16,
+  },
+  backText: {
+    color: '#1F6F55',
+    fontSize: 18,
+    fontWeight: '800',
+  },
+  center: {
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    flex: 1,
+    justifyContent: 'center',
+    padding: 24,
+    ...StyleSheet.absoluteFill,
+  },
+  errorText: {
+    color: '#33403A',
+    fontSize: 17,
+    marginTop: 8,
+    textAlign: 'center',
+  },
+  errorTitle: {
+    color: '#16211C',
+    fontSize: 22,
+    fontWeight: '800',
+  },
+  header: {
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderBottomColor: '#D8DEDA',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    flexDirection: 'row',
+    minHeight: 56,
+    paddingHorizontal: 14,
+  },
+  pressed: {
+    opacity: 0.6,
+  },
+  retry: {
+    backgroundColor: '#1F6F55',
+    borderRadius: 12,
+    marginTop: 20,
+    minHeight: 52,
+    justifyContent: 'center',
+    paddingHorizontal: 32,
+  },
+  retryText: {
+    color: '#FFFFFF',
+    fontSize: 18,
+    fontWeight: '800',
+  },
+  screen: {
+    backgroundColor: '#FFFFFF',
+    flex: 1,
+  },
+  title: {
+    color: '#16211C',
+    fontSize: 20,
+    fontWeight: '800',
+  },
+  web: {
+    flex: 1,
+  },
+});

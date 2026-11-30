@@ -19,7 +19,7 @@ export type SchoolTile = {
 export type Tile = ProTile | SchoolTile;
 
 // A hub tile that is not a team, added from `+` under Custom modules.
-export type ModuleKey = 'youtube-tv';
+export type ModuleKey = 'youtube-tv' | 'youtube';
 
 export type SelectionV1 = {
   // Absent only on a document written before custom modules; loading fills it in.

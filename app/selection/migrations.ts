@@ -1,7 +1,7 @@
 import { isSportKey, SPORT_ORDER } from '../leagues/sports.ts';
 import type { LeagueKey, SportKey, TeamKey, TeamRef } from '../leagues/types.ts';
 import type { InstallTimes } from './installInfo.ts';
-import { addModule, applyFamilyPreset, emptySelection, YOUTUBE_TV_MODULE } from './ops.ts';
+import { addModule, applyFamilyPreset, emptySelection, MODULE_KEYS, YOUTUBE_TV_MODULE } from './ops.ts';
 import { PRESET_TILES } from './presets.ts';
 import {
   decideSeed,
@@ -124,7 +124,7 @@ function parseModules(value: unknown): ModuleKey[] | undefined {
   if (!Array.isArray(value)) {
     return undefined;
   }
-  return value.includes(YOUTUBE_TV_MODULE) ? [YOUTUBE_TV_MODULE] : [];
+  return MODULE_KEYS.filter((key) => value.includes(key));
 }
 
 export type ParsedSelection = {
