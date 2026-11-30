@@ -53,9 +53,10 @@ export const YOUTUBE_SHIELD = `
     'sharedPostRenderer',
     'miniGameCardViewModel'
   ];
-  // A feed section built around posts or Playables goes whole, header included.
-  var SECTION_MARKER = /"(backstagePostThreadRenderer|backstagePostRenderer|sharedPostRenderer|miniGameCardViewModel)"|"\\/playables/;
-  var MARKER = /"(adPlacements|upsellDialogRenderer|backstagePost|sharedPostRenderer|postRenderer|miniGameCardViewModel|adSlots|playerAds|adSlotRenderer|promotedSparkles|promotedVideoRenderer|searchPyvRenderer|displayAdRenderer|bannerPromoRenderer|statementBannerRenderer|mealbarPromoRenderer|adClientParams|brandVideo|merchandiseShelfRenderer|adBreakHeartbeatParams)/;
+  // A feed section built around posts, Playables, or the watch-history shelf ("Watch it
+  // again", whose View all opens the history feed) goes whole, header included.
+  var SECTION_MARKER = /"(backstagePostThreadRenderer|backstagePostRenderer|sharedPostRenderer|miniGameCardViewModel)"|"\\/playables|"browseId":"FEhistory"|"\\/feed\\/history|"(text|content|simpleText)":"Watch it again"/;
+  var MARKER = /"(adPlacements|upsellDialogRenderer|richSectionRenderer|backstagePost|sharedPostRenderer|postRenderer|miniGameCardViewModel|adSlots|playerAds|adSlotRenderer|promotedSparkles|promotedVideoRenderer|searchPyvRenderer|displayAdRenderer|bannerPromoRenderer|statementBannerRenderer|mealbarPromoRenderer|adClientParams|brandVideo|merchandiseShelfRenderer|adBreakHeartbeatParams)/;
   var DATA_URL = /\\/youtubei\\/v1\\/(player|next|browse|search|reel|get_watch|guide|navigation\\/resolve_url)|\\/(watch|playlist)\\?|[?&]pbj=1/;
   var AD_URL = /\\/pagead\\/|\\/api\\/stats\\/ads|\\/ptracking|\\/get_midroll_|doubleclick\\.net|googleadservices\\.com|googlesyndication\\.com|\\/youtubei\\/v1\\/player\\/ad_break|\\/pcs\\/activeview|\\/ad_data_204|\\/generate_204\\?.*ad_/;
 
@@ -330,6 +331,7 @@ export const YOUTUBE_SHIELD = `
     'ytm-rich-item-renderer:has(mini-game-card-view-model)',
     'ytm-rich-section-renderer:has(mini-game-card-view-model)',
     'ytm-rich-section-renderer:has(a[href^="/playables"])',
+    'ytm-rich-section-renderer:has(a[href^="/feed/history"])',
     'ytm-mealbar.mealbar-promo-renderer',
     'a[href^="intent:"]',
     'ytm-button-renderer:has(a[href^="intent:"])',
