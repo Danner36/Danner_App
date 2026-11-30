@@ -20,7 +20,16 @@ export const YOUTUBE_SHIELD = `
   if (window.__DANNER_YT_SHIELD__) {
     return;
   }
-  var stats = { blocked: 0, hidden: 0, pruned: 0, shorts: 0, skipped: 0, version: 1 };
+  // early: the shield started before any of the page's scripts.
+  var stats = {
+    blocked: 0,
+    early: document.scripts.length === 0,
+    hidden: 0,
+    pruned: 0,
+    shorts: 0,
+    skipped: 0,
+    version: 2
+  };
   window.__DANNER_YT_SHIELD__ = stats;
 
   var AD_KEYS = ['adPlacements', 'adSlots', 'playerAds', 'adBreakHeartbeatParams', 'adBreakParams', 'upsellDialogRenderer'];
@@ -37,9 +46,16 @@ export const YOUTUBE_SHIELD = `
     'brandVideoShelfRenderer',
     'brandVideoSingletonRenderer',
     'merchandiseShelfRenderer',
-    'adPlacementRenderer'
+    'adPlacementRenderer',
+    'backstagePostThreadRenderer',
+    'backstagePostRenderer',
+    'postRenderer',
+    'sharedPostRenderer',
+    'miniGameCardViewModel'
   ];
-  var MARKER = /"(adPlacements|upsellDialogRenderer|adSlots|playerAds|adSlotRenderer|promotedSparkles|promotedVideoRenderer|searchPyvRenderer|displayAdRenderer|bannerPromoRenderer|statementBannerRenderer|mealbarPromoRenderer|adClientParams|brandVideo|merchandiseShelfRenderer|adBreakHeartbeatParams)"/;
+  // A feed section built around posts or Playables goes whole, header included.
+  var SECTION_MARKER = /"(backstagePostThreadRenderer|backstagePostRenderer|sharedPostRenderer|miniGameCardViewModel)"|"\\/playables/;
+  var MARKER = /"(adPlacements|upsellDialogRenderer|backstagePost|sharedPostRenderer|postRenderer|miniGameCardViewModel|adSlots|playerAds|adSlotRenderer|promotedSparkles|promotedVideoRenderer|searchPyvRenderer|displayAdRenderer|bannerPromoRenderer|statementBannerRenderer|mealbarPromoRenderer|adClientParams|brandVideo|merchandiseShelfRenderer|adBreakHeartbeatParams)/;
   var DATA_URL = /\\/youtubei\\/v1\\/(player|next|browse|search|reel|get_watch|guide|navigation\\/resolve_url)|\\/(watch|playlist)\\?|[?&]pbj=1/;
   var AD_URL = /\\/pagead\\/|\\/api\\/stats\\/ads|\\/ptracking|\\/get_midroll_|doubleclick\\.net|googleadservices\\.com|googlesyndication\\.com|\\/youtubei\\/v1\\/player\\/ad_break|\\/pcs\\/activeview|\\/ad_data_204|\\/generate_204\\?.*ad_/;
 
@@ -55,6 +71,13 @@ export const YOUTUBE_SHIELD = `
     var rich = value.richItemRenderer && value.richItemRenderer.content;
     if (rich && hasAdItem(rich)) {
       return true;
+    }
+    if (value.richSectionRenderer) {
+      try {
+        if (SECTION_MARKER.test(JSON.stringify(value.richSectionRenderer))) {
+          return true;
+        }
+      } catch (_) {}
     }
     var reel = value.command && value.command.reelWatchEndpoint;
     if (reel && reel.adClientParams && reel.adClientParams.isAd) {
@@ -297,6 +320,16 @@ export const YOUTUBE_SHIELD = `
     'ytm-engagement-panel-section-list-renderer[target-id="engagement-panel-ads"]',
     'ytm-enforcement-message-view-model',
     'ytm-upsell-dialog-renderer',
+    'ytm-backstage-post-thread-renderer',
+    'ytm-backstage-post-renderer',
+    'ytm-rich-item-renderer:has(ytm-backstage-post-thread-renderer)',
+    'ytm-rich-item-renderer:has(ytm-backstage-post-renderer)',
+    'ytm-rich-section-renderer:has(ytm-backstage-post-thread-renderer)',
+    'ytm-rich-section-renderer:has(ytm-backstage-post-renderer)',
+    'mini-game-card-view-model',
+    'ytm-rich-item-renderer:has(mini-game-card-view-model)',
+    'ytm-rich-section-renderer:has(mini-game-card-view-model)',
+    'ytm-rich-section-renderer:has(a[href^="/playables"])',
     'ytm-mealbar.mealbar-promo-renderer',
     'a[href^="intent:"]',
     'ytm-button-renderer:has(a[href^="intent:"])',
@@ -318,9 +351,15 @@ export const YOUTUBE_SHIELD = `
     'ytm-chip-cloud-chip-renderer:has(a[href*="/shorts"])'
   ];
   // One rule per selector, so a selector this engine cannot parse drops only itself.
+  // The app already keeps the page clear of the system bars, but Android WebViews still
+  // report their size as safe-area insets, so the page's own inset padding is removed.
   var css = HIDE.map(function (selector) {
     return selector + ' { display: none !important; }';
-  }).join('\\n');
+  }).concat([
+    'body, ytm-pivot-bar-renderer { padding-left: 0 !important; padding-right: 0 !important; padding-bottom: 0 !important; }',
+    '[has-pivot-bar="true"] c3-toast, .ytSnackbarContainerPivotBar { --safe-area-inset-bottom: 0px !important; }',
+    '.ytMiniAppContainerViewModelHost { bottom: 0 !important; }'
+  ]).join('\\n');
 
   function ensureStyle() {
     var root = document.head || document.documentElement;

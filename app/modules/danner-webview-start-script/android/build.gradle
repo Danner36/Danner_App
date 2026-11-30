@@ -1,0 +1,23 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.dannerwebviewstartscript'
+version = '1.0.0'
+
+android {
+  namespace "expo.modules.dannerwebviewstartscript"
+  defaultConfig {
+    versionCode 1
+    versionName "1.0.0"
+  }
+  lint {
+    abortOnError false
+  }
+}
+
+dependencies {
+  // The same androidx.webkit react-native-webview builds against.
+  implementation "androidx.webkit:webkit:1.14.0"
+}

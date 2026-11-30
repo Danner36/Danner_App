@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   BackHandler,
+  findNodeHandle,
   Platform,
   Pressable,
   StyleSheet,
@@ -14,6 +15,10 @@ import type {
   WebViewMessageEvent,
   WebViewNavigation,
 } from 'react-native-webview/lib/WebViewTypes';
+import {
+  addWebViewStartScript,
+  removeWebViewStartScript,
+} from '../modules/danner-webview-start-script/src';
 import { isAllowedYouTubeUrl, shortsWatchUrl, YOUTUBE_HOME } from './navigation.ts';
 import { SHIELD_SOURCE, YOUTUBE_SHIELD } from './shieldInjection.ts';
 
@@ -24,12 +29,66 @@ const DEBUGGABLE = process.env.EXPO_PUBLIC_WEBVIEW_DEBUG === '1';
 const SHIELD = DEBUGGABLE
   ? `try { if (sessionStorage.getItem('danner-shield-off') === '1') { window.__DANNER_YT_SHIELD__ = { off: true }; } } catch (_) {}\n${YOUTUBE_SHIELD}`
   : YOUTUBE_SHIELD;
+const SHIELD_ORIGINS = ['https://youtube.com', 'https://*.youtube.com'];
+const BLANK = { html: '<html><body style="background:#0f0f0f"></body></html>' };
 
 export function YouTubeScreen({ onBackToMenu }: { onBackToMenu: () => void }) {
   const webViewRef = useRef<WebView>(null);
+  // A plain native view around the WebView; the native module finds the WebView inside it.
+  const hostRef = useRef<View>(null);
   const nativeCanGoBack = useRef(false);
   const pageCanGoBack = useRef(false);
+  // The placeholder page loaded before YouTube is dropped from the history, so Back on the
+  // first YouTube page returns to the hub.
+  const clearedPlaceholder = useRef(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
+  // YouTube loads only after the shield is registered as an Android document-start script,
+  // so it runs before the page's first script. iPhone injects it at document start already.
+  const [ready, setReady] = useState(Platform.OS !== 'android');
+
+  useEffect(() => {
+    if (Platform.OS !== 'android') {
+      return undefined;
+    }
+    let cancelled = false;
+    let tag: number | null = null;
+    setReady(false);
+    clearedPlaceholder.current = false;
+    void (async () => {
+      try {
+        for (let attempt = 0; attempt < 5 && !cancelled; attempt += 1) {
+          tag = findNodeHandle(hostRef.current);
+          const added =
+            tag !== null &&
+            (await Promise.race([
+              addWebViewStartScript(tag, SHIELD, SHIELD_ORIGINS),
+              new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 1000)),
+            ]));
+          if (DEBUGGABLE) {
+            console.warn(`danner-youtube start script: tag ${tag} added ${added}`);
+          }
+          if (added) {
+            break;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+      } catch (error) {
+        if (DEBUGGABLE) {
+          console.warn(`danner-youtube start script failed: ${String(error)}`);
+        }
+      } finally {
+        if (!cancelled) {
+          setReady(true);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+      if (tag !== null) {
+        void removeWebViewStartScript(tag);
+      }
+    };
+  }, [loadAttempt]);
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -47,12 +106,26 @@ export function YouTubeScreen({ onBackToMenu }: { onBackToMenu: () => void }) {
   }, [onBackToMenu]);
 
   const onNavigationStateChange = useCallback((state: WebViewNavigation) => {
+    if (
+      !clearedPlaceholder.current &&
+      !state.loading &&
+      isAllowedYouTubeUrl(state.url) &&
+      state.url !== 'about:blank'
+    ) {
+      clearedPlaceholder.current = true;
+      webViewRef.current?.clearHistory?.();
+      nativeCanGoBack.current = false;
+      return;
+    }
     nativeCanGoBack.current = state.canGoBack;
   }, []);
 
   const onMessage = useCallback((event: WebViewMessageEvent) => {
     try {
-      const message = JSON.parse(event.nativeEvent.data) as { canGoBack?: unknown; source?: unknown };
+      const message = JSON.parse(event.nativeEvent.data) as {
+        canGoBack?: unknown;
+        source?: unknown;
+      };
       if (message.source === SHIELD_SOURCE && typeof message.canGoBack === 'boolean') {
         pageCanGoBack.current = message.canGoBack;
       }
@@ -88,48 +161,49 @@ export function YouTubeScreen({ onBackToMenu }: { onBackToMenu: () => void }) {
           YouTube
         </Text>
       </View>
-      <WebView
-        allowsBackForwardNavigationGestures
-        allowsFullscreenVideo
-        allowsInlineMediaPlayback
-        allowsPictureInPictureMediaPlayback
-        geolocationEnabled={false}
-        injectedJavaScript={SHIELD}
-        injectedJavaScriptBeforeContentLoaded={SHIELD}
-        injectedJavaScriptBeforeContentLoadedForMainFrameOnly
-        key={loadAttempt}
-        mediaPlaybackRequiresUserAction={false}
-        onMessage={onMessage}
-        onNavigationStateChange={onNavigationStateChange}
-        onShouldStartLoadWithRequest={allowNavigation}
-        originWhitelist={['*']}
-        ref={webViewRef}
-        renderError={() => (
-          <View style={styles.center}>
-            <Text style={styles.errorTitle}>YouTube did not open</Text>
-            <Text style={styles.errorText}>Check that this phone is online, then tap Retry.</Text>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => setLoadAttempt((attempt) => attempt + 1)}
-              style={({ pressed }) => [styles.retry, pressed && styles.pressed]}
-            >
-              <Text style={styles.retryText}>Retry</Text>
-            </Pressable>
-          </View>
-        )}
-        renderLoading={() => (
-          <View style={styles.center}>
-            <ActivityIndicator color="#1F6F55" size="large" />
-          </View>
-        )}
-        setSupportMultipleWindows={false}
-        sharedCookiesEnabled
-        source={{ uri: YOUTUBE_HOME }}
-        startInLoadingState
-        style={styles.web}
-        webviewDebuggingEnabled={DEBUGGABLE}
-        {...(Platform.OS === 'android' ? { overScrollMode: 'never' as const } : {})}
-      />
+      <View collapsable={false} key={loadAttempt} ref={hostRef} style={styles.web}>
+        <WebView
+          allowsBackForwardNavigationGestures
+          allowsFullscreenVideo
+          allowsInlineMediaPlayback
+          allowsPictureInPictureMediaPlayback
+          geolocationEnabled={false}
+          injectedJavaScript={SHIELD}
+          injectedJavaScriptBeforeContentLoaded={SHIELD}
+          injectedJavaScriptBeforeContentLoadedForMainFrameOnly
+          mediaPlaybackRequiresUserAction={false}
+          onMessage={onMessage}
+          onNavigationStateChange={onNavigationStateChange}
+          onShouldStartLoadWithRequest={allowNavigation}
+          originWhitelist={['*']}
+          ref={webViewRef}
+          renderError={() => (
+            <View style={styles.center}>
+              <Text style={styles.errorTitle}>YouTube did not open</Text>
+              <Text style={styles.errorText}>Check that this phone is online, then tap Retry.</Text>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setLoadAttempt((attempt) => attempt + 1)}
+                style={({ pressed }) => [styles.retry, pressed && styles.pressed]}
+              >
+                <Text style={styles.retryText}>Retry</Text>
+              </Pressable>
+            </View>
+          )}
+          renderLoading={() => (
+            <View style={styles.center}>
+              <ActivityIndicator color="#1F6F55" size="large" />
+            </View>
+          )}
+          setSupportMultipleWindows={false}
+          sharedCookiesEnabled
+          source={ready ? { uri: YOUTUBE_HOME } : BLANK}
+          startInLoadingState
+          style={styles.web}
+          webviewDebuggingEnabled={DEBUGGABLE}
+          {...(Platform.OS === 'android' ? { overScrollMode: 'never' as const } : {})}
+        />
+      </View>
     </View>
   );
 }
@@ -137,12 +211,12 @@ export function YouTubeScreen({ onBackToMenu }: { onBackToMenu: () => void }) {
 const styles = StyleSheet.create({
   backButton: {
     justifyContent: 'center',
-    minHeight: 44,
-    paddingRight: 16,
+    minHeight: 36,
+    paddingRight: 14,
   },
   backText: {
     color: '#1F6F55',
-    fontSize: 18,
+    fontSize: 16,
     fontWeight: '800',
   },
   center: {
@@ -170,8 +244,8 @@ const styles = StyleSheet.create({
     borderBottomColor: '#D8DEDA',
     borderBottomWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
-    minHeight: 56,
-    paddingHorizontal: 14,
+    minHeight: 40,
+    paddingHorizontal: 12,
   },
   pressed: {
     opacity: 0.6,
@@ -195,7 +269,7 @@ const styles = StyleSheet.create({
   },
   title: {
     color: '#16211C',
-    fontSize: 20,
+    fontSize: 17,
     fontWeight: '800',
   },
   web: {
