@@ -209,7 +209,8 @@ const VISIBLE_ADS = `(() => {
   const selectors = ['ad-slot-renderer', 'ytm-ad-slot-renderer', 'ytm-companion-ad-renderer',
     'ytm-promoted-sparkles-web-renderer', 'ytm-promoted-video-renderer', 'ytm-display-ad-renderer',
     '.ytp-ad-module *', 'ytm-reel-shelf-renderer', 'ytm-shorts-lockup-view-model',
-    'ytm-shorts-lockup-view-model-v2', 'ytm-pivot-bar-item-renderer'];
+    'ytm-shorts-lockup-view-model-v2', 'ytm-backstage-post-thread-renderer', 'ytm-backstage-post-renderer',
+    'mini-game-card-view-model', 'ytm-pivot-bar-item-renderer'];
   const shown = [];
   for (const selector of selectors) {
     for (const node of document.querySelectorAll(selector)) {
@@ -338,6 +339,19 @@ async function main() {
     log(`YouTube served ${servedHere} ad fields for this in-page watch.`);
     check(baseline ? true : state.adFields.length === 0, `in-page watch: player holds no ad fields (${state.adFields.join(', ') || 'none'})`);
     check(state.playing || state.time > 0, `in-page watch: the video plays (${state.time.toFixed(1)} s)`);
+    if (!(state.playing || state.time > 0)) {
+      const shot = path.join(tmpdir(), 'youtube-not-playing.png');
+      execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 64 * 1024 * 1024 }).length &&
+        (await import('node:fs')).writeFileSync(shot, execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 64 * 1024 * 1024 }));
+      const overlay = await page.evaluate(`(() => {
+        const v = document.querySelector('.html5-video-player video');
+        const p = document.querySelector('.html5-video-player');
+        const dialogs = [...document.querySelectorAll('[role="dialog"], dialog, ytm-bottom-sheet-renderer, .YtWebScrimDialogContainer, tp-yt-paper-dialog, ytm-popup-container > *')]
+          .filter((n) => n.getBoundingClientRect().height > 0).map((n) => n.tagName.toLowerCase() + ': ' + (n.textContent || '').trim().slice(0, 80));
+        return { dialogs, playerClass: p && p.className, readyState: v && v.readyState, paused: v && v.paused, error: v && v.error && v.error.code, src: !!(v && (v.src || v.currentSrc)) };
+      })()`);
+      log(`not playing: ${JSON.stringify(overlay)}; screenshot ${shot}`);
+    }
     adb('shell', 'input', 'keyevent', 'KEYCODE_BACK');
     await delay(3000);
     const back = await page.evaluate(`location.pathname`);
@@ -381,6 +395,8 @@ async function main() {
       }
       await delay(1000);
     }
+    const early = await page.evaluate(`window.__DANNER_YT_SHIELD__ && window.__DANNER_YT_SHIELD__.early`);
+    check(baseline || early === true, `${id}: shield started before the page's first script`);
     check(state.adFields.length === 0, `${id}: player response holds no ad fields (${state.adFields.join(', ') || 'none'})`);
     check(!sawAd, `${id}: no ad played before or during the first seconds`);
     check(state.playing, `${id}: the video itself plays (${state.time.toFixed(1)} s)`);
@@ -405,14 +421,46 @@ async function main() {
   const homeAds = await page.evaluate(VISIBLE_ADS);
   check(homeAds.length === 0, `no ad or Shorts element visible on home (${homeAds.join(', ') || 'none'})`);
 
+  const bar = await page.evaluate(`(() => {
+    const node = document.querySelector('ytm-pivot-bar-renderer');
+    if (!node) { return null; }
+    const box = node.getBoundingClientRect();
+    return { gap: Math.round(innerHeight - box.bottom), padding: getComputedStyle(node).paddingBottom };
+  })()`);
+  check(!!bar && bar.gap === 0 && (baseline || bar.padding === '0px'), `bottom bar sits on the screen edge with no inset padding (${JSON.stringify(bar)})`);
+
+  log('A channel Posts tab.');
+  await page.evaluate(`location.href = '/@MrBeast/posts'`);
+  await delay(2000);
+  await page.waitFor(`document.readyState === 'complete'`, 'the channel page');
+  await delay(5000);
+  const postServed = await page.evaluate(`document.documentElement.innerHTML.length`);
+  const posts = await page.evaluate(VISIBLE_ADS);
+  check(posts.length === 0, `no post visible on a channel's Posts tab (${posts.join(', ') || 'none'}; page ${postServed} chars)`);
+
   const stats = await page.evaluate(`window.__DANNER_YT_SHIELD__`);
   log(`YouTube served ${served.placements + served.slots} ad fields in ${served.bodies} responses (${[...new Set(served.urls)].join(', ') || 'none'}).`);
   log(`Shield: ${JSON.stringify(stats)}`);
 
   page.socket.close();
-  log('Apps returns to the hub, and the tile survives a relaunch.');
+  log('Back on the first YouTube page returns to the hub.');
   await tapLabel('Return to Danner Apps');
   await delay(1500);
+  await tapLabel('YouTube');
+  const fresh = await Page.attach();
+  await fresh.waitFor(`location.hostname.endsWith('youtube.com') && document.readyState === 'complete'`, 'YouTube home');
+  await delay(2500);
+  fresh.socket.close();
+  adb('shell', 'input', 'keyevent', 'KEYCODE_BACK');
+  await delay(2000);
+  const afterBack = await dump();
+  check(afterBack.some((node) => node.description === 'Add team'), 'Back on YouTube home returns to the hub');
+
+  log('Apps returns to the hub, and the tile survives a relaunch.');
+  if (!afterBack.some((node) => node.description === 'Add team')) {
+    await tapLabel('Return to Danner Apps');
+    await delay(1500);
+  }
   check((await dump()).some((node) => node.description === 'YouTube' || node.text === 'YouTube'), 'hub shows the YouTube tile');
   adb('shell', 'am', 'force-stop', PACKAGE);
   adb('shell', 'monkey', '-p', PACKAGE, '-c', 'android.intent.category.LAUNCHER', '1');
