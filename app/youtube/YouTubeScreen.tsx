@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   BackHandler,
@@ -8,32 +8,28 @@ import {
   StyleSheet,
   Text,
   View,
-} from "react-native";
-import { WebView } from "react-native-webview";
+} from 'react-native';
+import { WebView } from 'react-native-webview';
 import type {
   ShouldStartLoadRequest,
   WebViewMessageEvent,
   WebViewNavigation,
-} from "react-native-webview/lib/WebViewTypes";
+} from 'react-native-webview/lib/WebViewTypes';
 import {
   addWebViewStartScript,
   removeWebViewStartScript,
-} from "../modules/danner-webview-start-script/src";
-import {
-  isAllowedYouTubeUrl,
-  shortsWatchUrl,
-  YOUTUBE_HOME,
-} from "./navigation.ts";
-import { SHIELD_SOURCE, YOUTUBE_SHIELD } from "./shieldInjection.ts";
+} from '../modules/danner-webview-start-script/src';
+import { isAllowedYouTubeUrl, shortsWatchUrl, YOUTUBE_HOME } from './navigation.ts';
+import { SHIELD_SOURCE, YOUTUBE_SHIELD } from './shieldInjection.ts';
 
 // A development build can attach Chrome DevTools to this WebView for the harness.
-const DEBUGGABLE = process.env.EXPO_PUBLIC_WEBVIEW_DEBUG === "1";
+const DEBUGGABLE = process.env.EXPO_PUBLIC_WEBVIEW_DEBUG === '1';
 // In that build only, the harness can turn the shield off for a tab to measure what YouTube
 // serves without it.
 const SHIELD = DEBUGGABLE
   ? `try { if (sessionStorage.getItem('danner-shield-off') === '1') { window.__DANNER_YT_SHIELD__ = { off: true }; } } catch (_) {}\n${YOUTUBE_SHIELD}`
   : YOUTUBE_SHIELD;
-const SHIELD_ORIGINS = ["https://youtube.com", "https://*.youtube.com"];
+const SHIELD_ORIGINS = ['https://youtube.com', 'https://*.youtube.com'];
 const BLANK = { html: '<html><body style="background:#0f0f0f"></body></html>' };
 
 export function YouTubeScreen({ onBackToMenu }: { onBackToMenu: () => void }) {
@@ -48,10 +44,10 @@ export function YouTubeScreen({ onBackToMenu }: { onBackToMenu: () => void }) {
   const [loadAttempt, setLoadAttempt] = useState(0);
   // YouTube loads only after the shield is registered as an Android document-start script,
   // so it runs before the page's first script. iPhone injects it at document start already.
-  const [ready, setReady] = useState(Platform.OS !== "android");
+  const [ready, setReady] = useState(Platform.OS !== 'android');
 
   useEffect(() => {
-    if (Platform.OS !== "android") {
+    if (Platform.OS !== 'android') {
       return undefined;
     }
     let cancelled = false;
@@ -66,14 +62,10 @@ export function YouTubeScreen({ onBackToMenu }: { onBackToMenu: () => void }) {
             tag !== null &&
             (await Promise.race([
               addWebViewStartScript(tag, SHIELD, SHIELD_ORIGINS),
-              new Promise<boolean>((resolve) =>
-                setTimeout(() => resolve(false), 1000),
-              ),
+              new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 1000)),
             ]));
           if (DEBUGGABLE) {
-            console.warn(
-              `danner-youtube start script: tag ${tag} added ${added}`,
-            );
+            console.warn(`danner-youtube start script: tag ${tag} added ${added}`);
           }
           if (added) {
             break;
@@ -99,20 +91,17 @@ export function YouTubeScreen({ onBackToMenu }: { onBackToMenu: () => void }) {
   }, [loadAttempt]);
 
   useEffect(() => {
-    const subscription = BackHandler.addEventListener(
-      "hardwareBackPress",
-      () => {
-        // The page's own history holds its in-page entries, which the native back list skips.
-        if (pageCanGoBack.current) {
-          webViewRef.current?.injectJavaScript("history.back(); true;");
-        } else if (nativeCanGoBack.current) {
-          webViewRef.current?.goBack();
-        } else {
-          onBackToMenu();
-        }
-        return true;
-      },
-    );
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      // The page's own history holds its in-page entries, which the native back list skips.
+      if (pageCanGoBack.current) {
+        webViewRef.current?.injectJavaScript('history.back(); true;');
+      } else if (nativeCanGoBack.current) {
+        webViewRef.current?.goBack();
+      } else {
+        onBackToMenu();
+      }
+      return true;
+    });
     return () => subscription.remove();
   }, [onBackToMenu]);
 
@@ -121,7 +110,7 @@ export function YouTubeScreen({ onBackToMenu }: { onBackToMenu: () => void }) {
       !clearedPlaceholder.current &&
       !state.loading &&
       isAllowedYouTubeUrl(state.url) &&
-      state.url !== "about:blank"
+      state.url !== 'about:blank'
     ) {
       clearedPlaceholder.current = true;
       webViewRef.current?.clearHistory?.();
@@ -137,10 +126,7 @@ export function YouTubeScreen({ onBackToMenu }: { onBackToMenu: () => void }) {
         canGoBack?: unknown;
         source?: unknown;
       };
-      if (
-        message.source === SHIELD_SOURCE &&
-        typeof message.canGoBack === "boolean"
-      ) {
+      if (message.source === SHIELD_SOURCE && typeof message.canGoBack === 'boolean') {
         pageCanGoBack.current = message.canGoBack;
       }
     } catch {
@@ -167,10 +153,7 @@ export function YouTubeScreen({ onBackToMenu }: { onBackToMenu: () => void }) {
           accessibilityRole="button"
           hitSlop={12}
           onPress={onBackToMenu}
-          style={({ pressed }) => [
-            styles.backButton,
-            pressed && styles.pressed,
-          ]}
+          style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
         >
           <Text style={styles.backText}>‹ Apps</Text>
         </Pressable>
@@ -178,12 +161,7 @@ export function YouTubeScreen({ onBackToMenu }: { onBackToMenu: () => void }) {
           YouTube
         </Text>
       </View>
-      <View
-        collapsable={false}
-        key={loadAttempt}
-        ref={hostRef}
-        style={styles.web}
-      >
+      <View collapsable={false} key={loadAttempt} ref={hostRef} style={styles.web}>
         <WebView
           allowsBackForwardNavigationGestures
           allowsFullscreenVideo
@@ -197,21 +175,16 @@ export function YouTubeScreen({ onBackToMenu }: { onBackToMenu: () => void }) {
           onMessage={onMessage}
           onNavigationStateChange={onNavigationStateChange}
           onShouldStartLoadWithRequest={allowNavigation}
-          originWhitelist={["*"]}
+          originWhitelist={['*']}
           ref={webViewRef}
           renderError={() => (
             <View style={styles.center}>
               <Text style={styles.errorTitle}>YouTube did not open</Text>
-              <Text style={styles.errorText}>
-                Check that this phone is online, then tap Retry.
-              </Text>
+              <Text style={styles.errorText}>Check that this phone is online, then tap Retry.</Text>
               <Pressable
                 accessibilityRole="button"
                 onPress={() => setLoadAttempt((attempt) => attempt + 1)}
-                style={({ pressed }) => [
-                  styles.retry,
-                  pressed && styles.pressed,
-                ]}
+                style={({ pressed }) => [styles.retry, pressed && styles.pressed]}
               >
                 <Text style={styles.retryText}>Retry</Text>
               </Pressable>
@@ -228,9 +201,7 @@ export function YouTubeScreen({ onBackToMenu }: { onBackToMenu: () => void }) {
           startInLoadingState
           style={styles.web}
           webviewDebuggingEnabled={DEBUGGABLE}
-          {...(Platform.OS === "android"
-            ? { overScrollMode: "never" as const }
-            : {})}
+          {...(Platform.OS === 'android' ? { overScrollMode: 'never' as const } : {})}
         />
       </View>
     </View>
@@ -239,67 +210,67 @@ export function YouTubeScreen({ onBackToMenu }: { onBackToMenu: () => void }) {
 
 const styles = StyleSheet.create({
   backButton: {
-    justifyContent: "center",
-    minHeight: 44,
-    paddingRight: 16,
+    justifyContent: 'center',
+    minHeight: 36,
+    paddingRight: 14,
   },
   backText: {
-    color: "#1F6F55",
-    fontSize: 18,
-    fontWeight: "800",
+    color: '#1F6F55',
+    fontSize: 16,
+    fontWeight: '800',
   },
   center: {
-    alignItems: "center",
-    backgroundColor: "#FFFFFF",
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
     flex: 1,
-    justifyContent: "center",
+    justifyContent: 'center',
     padding: 24,
     ...StyleSheet.absoluteFill,
   },
   errorText: {
-    color: "#33403A",
+    color: '#33403A',
     fontSize: 17,
     marginTop: 8,
-    textAlign: "center",
+    textAlign: 'center',
   },
   errorTitle: {
-    color: "#16211C",
+    color: '#16211C',
     fontSize: 22,
-    fontWeight: "800",
+    fontWeight: '800',
   },
   header: {
-    alignItems: "center",
-    backgroundColor: "#FFFFFF",
-    borderBottomColor: "#D8DEDA",
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderBottomColor: '#D8DEDA',
     borderBottomWidth: StyleSheet.hairlineWidth,
-    flexDirection: "row",
-    minHeight: 56,
-    paddingHorizontal: 14,
+    flexDirection: 'row',
+    minHeight: 40,
+    paddingHorizontal: 12,
   },
   pressed: {
     opacity: 0.6,
   },
   retry: {
-    backgroundColor: "#1F6F55",
+    backgroundColor: '#1F6F55',
     borderRadius: 12,
     marginTop: 20,
     minHeight: 52,
-    justifyContent: "center",
+    justifyContent: 'center',
     paddingHorizontal: 32,
   },
   retryText: {
-    color: "#FFFFFF",
+    color: '#FFFFFF',
     fontSize: 18,
-    fontWeight: "800",
+    fontWeight: '800',
   },
   screen: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: '#FFFFFF',
     flex: 1,
   },
   title: {
-    color: "#16211C",
-    fontSize: 20,
-    fontWeight: "800",
+    color: '#16211C',
+    fontSize: 17,
+    fontWeight: '800',
   },
   web: {
     flex: 1,
