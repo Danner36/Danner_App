@@ -9,6 +9,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { useKeepAwake } from 'expo-keep-awake';
 import { WebView } from 'react-native-webview';
 import type {
   ShouldStartLoadRequest,
@@ -17,6 +18,7 @@ import type {
 } from 'react-native-webview/lib/WebViewTypes';
 import {
   addWebViewStartScript,
+  releaseWebViewScreen,
   removeWebViewStartScript,
 } from '../modules/danner-webview-start-script/src';
 import { isAllowedYouTubeUrl, shortsWatchUrl, YOUTUBE_HOME } from './navigation.ts';
@@ -42,6 +44,7 @@ export function YouTubeScreen({ onBackToMenu }: { onBackToMenu: () => void }) {
   // first YouTube page returns to the hub.
   const clearedPlaceholder = useRef(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
+  const [videoPlaying, setVideoPlaying] = useState(false);
   // YouTube loads only after the shield is registered as an Android document-start script,
   // so it runs before the page's first script. iPhone injects it at document start already.
   const [ready, setReady] = useState(Platform.OS !== 'android');
@@ -53,6 +56,7 @@ export function YouTubeScreen({ onBackToMenu }: { onBackToMenu: () => void }) {
     let cancelled = false;
     let tag: number | null = null;
     setReady(false);
+    setVideoPlaying(false);
     clearedPlaceholder.current = false;
     void (async () => {
       try {
@@ -124,10 +128,26 @@ export function YouTubeScreen({ onBackToMenu }: { onBackToMenu: () => void }) {
     try {
       const message = JSON.parse(event.nativeEvent.data) as {
         canGoBack?: unknown;
+        playing?: unknown;
         source?: unknown;
       };
-      if (message.source === SHIELD_SOURCE && typeof message.canGoBack === 'boolean') {
+      if (message.source !== SHIELD_SOURCE) {
+        return;
+      }
+      if (typeof message.canGoBack === 'boolean') {
         pageCanGoBack.current = message.canGoBack;
+      }
+      if (typeof message.playing === 'boolean') {
+        if (DEBUGGABLE) {
+          console.warn(`danner-youtube playing ${message.playing}`);
+        }
+        setVideoPlaying(message.playing);
+        if (!message.playing && Platform.OS === 'android') {
+          const tag = findNodeHandle(hostRef.current);
+          if (tag !== null) {
+            void releaseWebViewScreen(tag);
+          }
+        }
       }
     } catch {
       // Messages from the page that are not the shield's are ignored.
@@ -147,6 +167,7 @@ export function YouTubeScreen({ onBackToMenu }: { onBackToMenu: () => void }) {
 
   return (
     <View style={styles.screen}>
+      {videoPlaying ? <PlayingKeepAwake /> : null}
       <View style={styles.header}>
         <Pressable
           accessibilityLabel="Return to Danner Apps"
@@ -206,6 +227,12 @@ export function YouTubeScreen({ onBackToMenu }: { onBackToMenu: () => void }) {
       </View>
     </View>
   );
+}
+
+// Keeps the screen on while a video plays; browsing YouTube still lets the phone sleep.
+function PlayingKeepAwake() {
+  useKeepAwake('danner-youtube');
+  return null;
 }
 
 const styles = StyleSheet.create({

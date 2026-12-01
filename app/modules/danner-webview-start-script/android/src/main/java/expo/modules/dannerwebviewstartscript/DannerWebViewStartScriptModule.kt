@@ -31,6 +31,15 @@ class DannerWebViewStartScriptModule : Module() {
       true
     }.runOnQueue(Queues.MAIN)
 
+    // Clears the WebView's own keep-screen-on, which its media wake lock can leave set after
+    // the video it was for has gone.
+    AsyncFunction("releaseScreen") { viewTag: Int ->
+      val root = appContext.findView<View>(viewTag) ?: return@AsyncFunction false
+      val webView = findWebView(root) ?: return@AsyncFunction false
+      webView.keepScreenOn = false
+      true
+    }.runOnQueue(Queues.MAIN)
+
     AsyncFunction("removeStartScript") { viewTag: Int ->
       handlers.remove(viewTag)?.remove()
       true

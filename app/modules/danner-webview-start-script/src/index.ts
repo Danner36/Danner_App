@@ -3,6 +3,7 @@ import { requireOptionalNativeModule } from 'expo';
 type DannerWebViewStartScriptModule = {
   addStartScript: (viewTag: number, script: string, origins: string[]) => Promise<boolean>;
   removeStartScript: (viewTag: number) => Promise<boolean>;
+  releaseScreen?: (viewTag: number) => Promise<boolean>;
 };
 
 const nativeModule = requireOptionalNativeModule<DannerWebViewStartScriptModule>(
@@ -21,6 +22,15 @@ export async function addWebViewStartScript(
     return (await nativeModule?.addStartScript(viewTag, script, origins)) === true;
   } catch {
     return false;
+  }
+}
+
+// Android only: clears the keep-screen-on the WebView's media wake lock can leave behind.
+export async function releaseWebViewScreen(viewTag: number): Promise<void> {
+  try {
+    await nativeModule?.releaseScreen?.(viewTag);
+  } catch {
+    return;
   }
 }
 

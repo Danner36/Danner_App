@@ -28,8 +28,9 @@
     "test:app-update": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON ../tests/app-update/run.mjs",
     "test:scoreboards": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON ../tests/scoreboards/run.mjs",
     "test:tv-location": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON ../tests/tv-location/run.mjs",
+    "test:youtube": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON ../tests/youtube/run.mjs",
     "test:tv-location:android": "node ../tests/tv-location/run-android.mjs",
-    "test:all": "npm run test:leagues && npm run test:team-engine && npm run test:imports && npm run test:hub && npm run test:selection && npm run test:offline-map && npm run test:tv-location && npm run test:provisioning-warning && npm run test:app-update && npm run test:scoreboards",
+    "test:all": "npm run test:leagues && npm run test:team-engine && npm run test:imports && npm run test:hub && npm run test:selection && npm run test:offline-map && npm run test:tv-location && npm run test:youtube && npm run test:provisioning-warning && npm run test:app-update && npm run test:scoreboards",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

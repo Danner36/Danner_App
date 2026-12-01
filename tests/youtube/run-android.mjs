@@ -39,6 +39,13 @@ function unescapeXml(text) {
     .replace(/&amp;/g, '&');
 }
 
+// Whether the app's window holds the keep-screen-on flag.
+function keepsScreenOn() {
+  const windows = adb('shell', 'dumpsys', 'window', 'windows');
+  const blocks = windows.split(/\n(?=\s*Window #)/).filter((block) => block.includes(`${PACKAGE}/`));
+  return blocks.some((block) => /\bfl=[^\n]*KEEP_SCREEN_ON/.test(block));
+}
+
 async function dump() {
   for (let attempt = 0; attempt < 6; attempt += 1) {
     try {
@@ -297,6 +304,9 @@ async function main() {
   }
   const shieldOn = await page.evaluate(`!!window.__DANNER_YT_SHIELD__ && !window.__DANNER_YT_SHIELD__.off`);
   check(shieldOn !== baseline, baseline ? 'shield is off for the baseline' : 'shield runs on m.youtube.com');
+  if (shieldOn === baseline) {
+    log(`first page: ${JSON.stringify(await page.evaluate(`({ href: location.href, shield: window.__DANNER_YT_SHIELD__ || null, ready: document.readyState })`))}`);
+  }
   await delay(4000);
 
   log('Search results (where YouTube places promoted videos).');
@@ -324,9 +334,10 @@ async function main() {
   check(!!opened, `a search result opens (${opened || 'none'})`);
   if (opened) {
     await page.waitFor(`location.pathname === '/watch' && !!document.querySelector('.html5-video-player video')`, 'the in-page watch page', 40_000);
+    // Up to 40 s: a stalled stream is reloaded twice, then the page once.
     let state;
-    for (let second = 0; second < 25; second += 1) {
-      state = await page.evaluate(PLAYER_STATE);
+    for (let second = 0; second < 40; second += 1) {
+      state = await page.evaluate(PLAYER_STATE).catch(() => ({ adFields: [], playing: false, time: 0 }));
       if (state.playing && state.time > 2) {
         break;
       }
@@ -348,7 +359,7 @@ async function main() {
         const p = document.querySelector('.html5-video-player');
         const dialogs = [...document.querySelectorAll('[role="dialog"], dialog, ytm-bottom-sheet-renderer, .YtWebScrimDialogContainer, tp-yt-paper-dialog, ytm-popup-container > *')]
           .filter((n) => n.getBoundingClientRect().height > 0).map((n) => n.tagName.toLowerCase() + ': ' + (n.textContent || '').trim().slice(0, 80));
-        return { dialogs, playerClass: p && p.className, readyState: v && v.readyState, paused: v && v.paused, error: v && v.error && v.error.code, src: !!(v && (v.src || v.currentSrc)) };
+        return { shield: window.__DANNER_YT_SHIELD__, dialogs, playerClass: p && p.className, readyState: v && v.readyState, paused: v && v.paused, error: v && v.error && v.error.code, src: !!(v && (v.src || v.currentSrc)) };
       })()`);
       log(`not playing: ${JSON.stringify(overlay)}; screenshot ${shot}`);
     }
@@ -400,6 +411,9 @@ async function main() {
     check(state.adFields.length === 0, `${id}: player response holds no ad fields (${state.adFields.join(', ') || 'none'})`);
     check(!sawAd, `${id}: no ad played before or during the first seconds`);
     check(state.playing, `${id}: the video itself plays (${state.time.toFixed(1)} s)`);
+    if (!baseline) {
+      check(keepsScreenOn(), `${id}: the screen is kept awake while the video plays`);
+    }
     const watchAds = await page.evaluate(VISIBLE_ADS);
     check(watchAds.length === 0, `${id}: no ad or Shorts element visible on the watch page (${watchAds.join(', ') || 'none'})`);
   }
@@ -419,6 +433,17 @@ async function main() {
     await delay(1200);
   }
   const homeAds = await page.evaluate(VISIBLE_ADS);
+  if (!baseline) {
+    const idle = await page.evaluate(`![...document.querySelectorAll('video')].some((v) => !v.paused && !v.ended)`);
+    if (idle) {
+      await delay(1500);
+      // The page reports no playing video, which releases the app's keep-awake and clears the
+      // keep-screen-on the WebView's own media wake lock can leave behind.
+      const shield = await page.evaluate(`window.__DANNER_YT_SHIELD__`);
+      check(shield && shield.playing === false, 'the page reports no playing video on home');
+      check(!keepsScreenOn(), 'the screen may sleep again once no video plays');
+    }
+  }
   check(homeAds.length === 0, `no ad or Shorts element visible on home (${homeAds.join(', ') || 'none'})`);
 
   const bar = await page.evaluate(`(() => {
@@ -462,6 +487,9 @@ async function main() {
     await delay(1500);
   }
   check((await dump()).some((node) => node.description === 'YouTube' || node.text === 'YouTube'), 'hub shows the YouTube tile');
+  if (!baseline) {
+    check(!keepsScreenOn(), 'the screen may sleep on the hub after watching');
+  }
   adb('shell', 'am', 'force-stop', PACKAGE);
   adb('shell', 'monkey', '-p', PACKAGE, '-c', 'android.intent.category.LAUNCHER', '1');
   await delay(5000);

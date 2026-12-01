@@ -509,6 +509,56 @@ export const YOUTUBE_SHIELD = `
     }
   }
 
+  // A stream with its ads stitched in cannot start once its ad data is removed, and sits at
+  // 0:00. A video stuck that way for 5 seconds is loaded again, at most twice, which usually
+  // brings a stream without stitched ads.
+  var stall = { id: '', since: 0, tries: 0 };
+  function recoverStall() {
+    if (!/^\\/watch/.test(window.location.pathname)) {
+      return;
+    }
+    var player = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
+    var video = player && player.querySelector('video');
+    if (!video || typeof player.getPlayerResponse !== 'function' || typeof player.loadVideoById !== 'function') {
+      return;
+    }
+    var response = player.getPlayerResponse() || {};
+    var id = response.videoDetails && response.videoDetails.videoId;
+    if (!id || (response.playabilityStatus && response.playabilityStatus.status !== 'OK')) {
+      return;
+    }
+    var now = Date.now();
+    if (id !== stall.id) {
+      stall = { id: id, since: now, tries: 0 };
+    }
+    var stuck = !video.paused && video.currentTime < 0.1 && video.readyState < 2;
+    if (!stuck) {
+      stall.since = now;
+      return;
+    }
+    if (now - stall.since < 5000 || stall.tries >= 3) {
+      return;
+    }
+    stall.tries += 1;
+    stall.since = now;
+    stats.reloaded = (stats.reloaded || 0) + 1;
+    // After two player reloads the whole page loads again, once per video.
+    if (stall.tries === 3) {
+      var key = 'danner-stall-' + id;
+      try {
+        if (!sessionStorage.getItem(key)) {
+          sessionStorage.setItem(key, '1');
+          window.location.reload();
+        }
+      } catch (_) {}
+      return;
+    }
+    var start = (response.playerConfig && response.playerConfig.playbackStartConfig && response.playerConfig.playbackStartConfig.startSeconds) || 0;
+    try {
+      player.loadVideoById(id, start);
+    } catch (_) {}
+  }
+
   function countHidden() {
     var total = 0;
     HIDE.forEach(function (selector) {
@@ -521,15 +571,27 @@ export const YOUTUBE_SHIELD = `
 
   // In-page navigation does not reach the native history state, so the page reports whether
   // it can go back; Android hardware back reads it.
-  var reportedBack;
+  // It also reports whether a video is playing, so the app keeps the screen awake only then.
+  var reported = '';
   function reportBack() {
     var canGoBack = !!(window.navigation && window.navigation.canGoBack);
-    if (canGoBack === reportedBack || !window.ReactNativeWebView) {
+    // Muted previews in the feed do not count: only a watch or live page, or fullscreen.
+    var playing = false;
+    var watching = /^\\/(watch|live)\\b/.test(window.location.pathname) || !!document.fullscreenElement;
+    var videos = watching ? document.querySelectorAll('video') : [];
+    for (var v = 0; v < videos.length; v += 1) {
+      if (!videos[v].paused && !videos[v].ended && videos[v].readyState > 2) {
+        playing = true;
+      }
+    }
+    stats.playing = playing;
+    var state = canGoBack + ':' + playing;
+    if (state === reported || !window.ReactNativeWebView) {
       return;
     }
-    reportedBack = canGoBack;
+    reported = state;
     try {
-      window.ReactNativeWebView.postMessage(JSON.stringify({ canGoBack: canGoBack, source: 'danner-youtube' }));
+      window.ReactNativeWebView.postMessage(JSON.stringify({ canGoBack: canGoBack, playing: playing, source: 'danner-youtube' }));
     } catch (_) {}
   }
 
@@ -540,6 +602,9 @@ export const YOUTUBE_SHIELD = `
     reportBack();
     try {
       dismissAppPrompts();
+    } catch (_) {}
+    try {
+      recoverStall();
     } catch (_) {}
   }, 250);
   setInterval(function () {
