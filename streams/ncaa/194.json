@@ -25,21 +25,6 @@
     },
     {
       "sport": "womens-basketball",
-      "eventId": "401918844",
-      "gameDates": [
-        "2026-11-22"
-      ],
-      "gameNumbers": [
-        1
-      ],
-      "kind": "web",
-      "url": "https://gooz.aapmains.net/new-stream-embed/60757?ad=111",
-      "allowInsecureHttp": false,
-      "trustedHosts": [],
-      "source": "pipeline"
-    },
-    {
-      "sport": "womens-basketball",
       "eventId": "401915787",
       "gameDates": [
         "2026-11-28"
@@ -49,6 +34,21 @@
       ],
       "kind": "web",
       "url": "https://gooz.aapmains.net/new-stream-embed/61262?ad=111",
+      "allowInsecureHttp": false,
+      "trustedHosts": [],
+      "source": "pipeline"
+    },
+    {
+      "sport": "womens-basketball",
+      "eventId": "401927083",
+      "gameDates": [
+        "2026-12-02"
+      ],
+      "gameNumbers": [
+        1
+      ],
+      "kind": "web",
+      "url": "https://gooz.aapmains.net/new-stream-embed/61673?ad=111",
       "allowInsecureHttp": false,
       "trustedHosts": [],
       "source": "pipeline"
