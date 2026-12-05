@@ -296,7 +296,20 @@ async function main() {
     }
   };
 
-  await page.waitFor(`document.readyState === 'complete'`, 'the home page');
+  // Swipes down from y `from` to `to` (screen pixels) and reports whether the page loaded again.
+  const pulled = async (from, to) => {
+    await page.evaluate(`window.__dannerPullMark = 1`);
+    adb('shell', 'input', 'swipe', '540', from, '540', to, '600');
+    try {
+      await page.waitFor(`!window.__dannerPullMark && !!window.__DANNER_YT_SHIELD__ && document.readyState === 'complete'`, 'the page to load again', 12_000);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  // The first page is a blank placeholder until the page script is registered.
+  await page.waitFor(`location.hostname.endsWith('youtube.com') && document.readyState === 'complete'`, 'the home page');
   if (baseline) {
     await page.evaluate(`location.reload()`);
     await delay(3000);
@@ -417,6 +430,9 @@ async function main() {
     const watchAds = await page.evaluate(VISIBLE_ADS);
     check(watchAds.length === 0, `${id}: no ad or Shorts element visible on the watch page (${watchAds.join(', ') || 'none'})`);
   }
+  if (!baseline) {
+    check(!(await pulled('1300', '2100')), 'pulling down on a watch page does not load it again');
+  }
 
   log('A Shorts address opens the normal watch page.');
   await page.evaluate(`location.href = '/shorts/jNQXAC9IVRw'`);
@@ -428,9 +444,17 @@ async function main() {
   await page.evaluate(`location.href = '/'`);
   await page.waitFor(`document.readyState === 'complete'`, 'home');
   await delay(4000);
+  if (!baseline) {
+    await page.evaluate(`window.scrollTo(0, 0)`);
+    check(await pulled('700', '1700'), 'pulling down at the top of home loads it again');
+    await delay(4000);
+  }
   for (let i = 0; i < 4; i += 1) {
     adb('shell', 'input', 'swipe', '540', '1700', '540', '700', '350');
     await delay(1200);
+  }
+  if (!baseline) {
+    check(!(await pulled('900', '1300')), 'pulling down part way up home scrolls without loading it again');
   }
   const homeAds = await page.evaluate(VISIBLE_ADS);
   if (!baseline) {

@@ -6,7 +6,8 @@
 // - an ad the player still shows (one stitched into the stream) is muted, skipped to its
 //   end, or skipped with the player's own button;
 // - a style sheet hides ad slots, promoted cards, Shorts shelves and the Shorts tab;
-// - a Shorts link opens the same video in the normal watch page.
+// - a Shorts link opens the same video in the normal watch page;
+// - pulling down at the top of a page other than a watch page loads it again.
 // `window.__DANNER_YT_SHIELD__` counts each action so a harness can read it.
 
 export const SHIELD_SOURCE = 'danner-youtube';
@@ -435,6 +436,102 @@ export const YOUTUBE_SHIELD = `
     }
   }, true);
   window.addEventListener('popstate', leaveShorts);
+
+  // Pull to refresh, which the mobile site leaves to the browser: on a page scrolled to the
+  // top, pulling down far enough and letting go loads the page again. Not on a watch, live,
+  // or Shorts page, in fullscreen, while typing, or inside an open sheet or menu.
+  var PULL_DISTANCE = 70;
+  var PULL_BLOCKERS = '[role="dialog"], dialog, tp-yt-paper-dialog, ytm-bottom-sheet-renderer, ytm-menu-popup-renderer, .YtWebScrimDialogContainer, .bottom-sheet-container, ytm-engagement-panel-section-list-renderer, ytm-search';
+  var pull;
+  var pullBadge;
+
+  function scrolledTop() {
+    return (window.scrollY || (document.scrollingElement && document.scrollingElement.scrollTop) || 0) <= 0;
+  }
+
+  function pullAllowed(target) {
+    if (/^\\/(watch|live|shorts)\\b/.test(window.location.pathname) || document.fullscreenElement || !scrolledTop()) {
+      return false;
+    }
+    var active = document.activeElement;
+    if (active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) {
+      return false;
+    }
+    try {
+      if (window.getComputedStyle(document.body).overflowY === 'hidden') {
+        return false;
+      }
+    } catch (_) {}
+    for (var node = target; node && node.nodeType === 1 && node !== document.body; node = node.parentNode) {
+      if ((node.matches && node.matches(PULL_BLOCKERS)) || node.scrollTop > 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function showPull(distance) {
+    if (!pullBadge) {
+      pullBadge = document.createElement('div');
+      pullBadge.id = 'danner-pull';
+      pullBadge.textContent = '\\u21bb';
+      pullBadge.style.cssText = 'position:fixed;top:0;left:50%;z-index:2147483647;width:40px;height:40px;margin-left:-20px;' +
+        'border-radius:20px;background:#fff;font:bold 24px/40px sans-serif;text-align:center;' +
+        'box-shadow:0 1px 6px rgba(0,0,0,.35);pointer-events:none;opacity:0;transition:opacity .15s;';
+      document.documentElement.appendChild(pullBadge);
+    }
+    var ready = distance >= PULL_DISTANCE;
+    pullBadge.style.color = ready ? '#f00' : '#606060';
+    pullBadge.style.opacity = '1';
+    pullBadge.style.transform = 'translateY(' + (Math.min(distance, PULL_DISTANCE * 1.4) - 30) + 'px) rotate(' + Math.round(distance * 4) + 'deg)';
+  }
+
+  function hidePull() {
+    if (pullBadge) {
+      pullBadge.style.opacity = '0';
+    }
+  }
+
+  var passive = { capture: true, passive: true };
+  document.addEventListener('touchstart', function (event) {
+    pull = undefined;
+    if (event.touches.length === 1 && pullAllowed(event.target)) {
+      pull = { distance: 0, x: event.touches[0].clientX, y: event.touches[0].clientY };
+    }
+  }, passive);
+  document.addEventListener('touchmove', function (event) {
+    if (!pull) {
+      return;
+    }
+    var dx = event.touches[0].clientX - pull.x;
+    var dy = event.touches[0].clientY - pull.y;
+    if (Math.abs(dx) + Math.abs(dy) < 10 && !pull.distance) {
+      return;
+    }
+    if (event.touches.length !== 1 || dy <= 0 || Math.abs(dx) > dy || !scrolledTop()) {
+      pull = undefined;
+      hidePull();
+      return;
+    }
+    pull.distance = dy / 2;
+    showPull(pull.distance);
+  }, passive);
+  function endPull() {
+    var done = pull && pull.distance >= PULL_DISTANCE;
+    pull = undefined;
+    if (!done) {
+      hidePull();
+      return;
+    }
+    stats.refreshed = (stats.refreshed || 0) + 1;
+    showPull(PULL_DISTANCE);
+    window.location.reload();
+  }
+  document.addEventListener('touchend', endPull, passive);
+  document.addEventListener('touchcancel', function () {
+    pull = undefined;
+    hidePull();
+  }, passive);
 
   var SKIP_BUTTONS = '.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button, .ytp-ad-skip-button-container button, .ytp-ad-skip-button-slot button';
   var restore;
