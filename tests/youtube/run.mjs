@@ -1,5 +1,5 @@
 // Pure checks for the YouTube module: the page script parses, installs on youtube.com hosts
-// only, and prunes ads, posts, Playables, and the watch-history shelf from parsed data while
+// only, and prunes ads, posts, Playables, Mixes, and the watch-history shelf from parsed data while
 // keeping ordinary videos; and the navigation rules.
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
@@ -78,6 +78,9 @@ const feed = {
         shelf('Watch it again', [video('gone-history')]),
         shelf('Recently watched', [video('gone-history2')], { endpoint: { browseEndpoint: { browseId: 'FEhistory' } } }),
         shelf('YouTube Playables', [{ richItemRenderer: { content: { miniGameCardViewModel: { id: 'game' } } } }]),
+        { richItemRenderer: { content: { lockupViewModel: { contentId: 'RDMMgone-mix' } } } },
+        { richItemRenderer: { content: { radioRenderer: { playlistId: 'RDgone-radio' } } } },
+        { richItemRenderer: { content: { lockupViewModel: { contentId: 'PLkeep-playlist' } } } },
         shelf('Breaking news', [video('keep2')]),
       ],
     },
@@ -86,7 +89,7 @@ const feed = {
 };
 const parsed = page.JSON.parse(JSON.stringify(feed));
 const text = JSON.stringify(parsed);
-assert.deepEqual(text.match(/keep\d|gone[-\w]*|"ad"|"game"/g), ['keep1', 'keep2', 'keep3']);
+assert.deepEqual(text.match(/keep[-\w]*|gone[-\w]*|"ad"|"game"/g), ['keep1', 'keep-playlist', 'keep2', 'keep3']);
 assert.ok(!/adPlacements|playerAds/.test(text), 'player ad fields are removed');
 assert.ok(text.includes('Breaking news'), 'an ordinary shelf stays');
 
