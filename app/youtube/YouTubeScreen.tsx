@@ -10,6 +10,8 @@ import {
   View,
 } from 'react-native';
 import { useKeepAwake } from 'expo-keep-awake';
+import * as ScreenOrientation from 'expo-screen-orientation';
+import { Accelerometer } from 'expo-sensors';
 import { WebView } from 'react-native-webview';
 import type {
   ShouldStartLoadRequest,
@@ -45,6 +47,9 @@ export function YouTubeScreen({ onBackToMenu }: { onBackToMenu: () => void }) {
   const clearedPlaceholder = useRef(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [videoPlaying, setVideoPlaying] = useState(false);
+  const [pageFullscreen, setPageFullscreen] = useState(false);
+  const [onWatchPage, setOnWatchPage] = useState(false);
+  const fullscreenRef = useRef(false);
   // YouTube loads only after the shield is registered as an Android document-start script,
   // so it runs before the page's first script. iPhone injects it at document start already.
   const [ready, setReady] = useState(Platform.OS !== 'android');
@@ -94,8 +99,74 @@ export function YouTubeScreen({ onBackToMenu }: { onBackToMenu: () => void }) {
     };
   }, [loadAttempt]);
 
+  // A fullscreen video turns the app to landscape, even with the phone's rotation locked, and
+  // leaving fullscreen turns it back.
+  useEffect(() => {
+    if (pageFullscreen) {
+      void ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE).catch(() => undefined);
+    } else {
+      void ScreenOrientation.unlockAsync().catch(() => undefined);
+    }
+  }, [pageFullscreen]);
+
+  useEffect(
+    () => () => {
+      void ScreenOrientation.unlockAsync().catch(() => undefined);
+    },
+    [],
+  );
+
+  // On a watch page the motion sensor tells when the phone is turned, which the app sees even
+  // with rotation locked. Turning it sideways turns the app to landscape, and the page fills
+  // the screen with the video; turning it upright leaves fullscreen.
+  useEffect(() => {
+    if (!onWatchPage && !pageFullscreen) {
+      // Off a watch page the app follows the phone's own rotation setting again.
+      void ScreenOrientation.unlockAsync().catch(() => undefined);
+      return undefined;
+    }
+    let held: 'landscape' | 'portrait' | undefined;
+    let candidate: 'landscape' | 'portrait' | undefined;
+    let since = 0;
+    Accelerometer.setUpdateInterval(200);
+    const subscription = Accelerometer.addListener(({ x, y }) => {
+      const ax = Math.abs(x);
+      const ay = Math.abs(y);
+      const reading = ax > 0.7 && ax > ay * 2 ? 'landscape' : ay > 0.7 && ay > ax * 2 ? 'portrait' : undefined;
+      if (!reading) {
+        return;
+      }
+      if (reading !== candidate) {
+        candidate = reading;
+        since = Date.now();
+        return;
+      }
+      if (reading === held || Date.now() - since < 400) {
+        return;
+      }
+      const first = held === undefined;
+      held = reading;
+      if (first) {
+        return;
+      }
+      if (reading === 'landscape') {
+        void ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE).catch(() => undefined);
+      } else {
+        webViewRef.current?.injectJavaScript('window.__dannerUpright && window.__dannerUpright(); true;');
+        if (!fullscreenRef.current) {
+          void ScreenOrientation.unlockAsync().catch(() => undefined);
+        }
+      }
+    });
+    return () => subscription.remove();
+  }, [onWatchPage, pageFullscreen]);
+
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (fullscreenRef.current) {
+        webViewRef.current?.injectJavaScript('window.__dannerUpright && window.__dannerUpright(); true;');
+        return true;
+      }
       // The page's own history holds its in-page entries, which the native back list skips.
       if (pageCanGoBack.current) {
         webViewRef.current?.injectJavaScript('history.back(); true;');
@@ -128,14 +199,23 @@ export function YouTubeScreen({ onBackToMenu }: { onBackToMenu: () => void }) {
     try {
       const message = JSON.parse(event.nativeEvent.data) as {
         canGoBack?: unknown;
+        fullscreen?: unknown;
         playing?: unknown;
         source?: unknown;
+        watch?: unknown;
       };
       if (message.source !== SHIELD_SOURCE) {
         return;
       }
       if (typeof message.canGoBack === 'boolean') {
         pageCanGoBack.current = message.canGoBack;
+      }
+      if (typeof message.fullscreen === 'boolean') {
+        fullscreenRef.current = message.fullscreen;
+        setPageFullscreen(message.fullscreen);
+      }
+      if (typeof message.watch === 'boolean') {
+        setOnWatchPage(message.watch);
       }
       if (typeof message.playing === 'boolean') {
         if (DEBUGGABLE) {

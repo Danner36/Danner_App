@@ -52,12 +52,14 @@ export const YOUTUBE_SHIELD = `
     'backstagePostRenderer',
     'postRenderer',
     'sharedPostRenderer',
-    'miniGameCardViewModel'
+    'miniGameCardViewModel',
+    'radioRenderer',
+    'compactRadioRenderer'
   ];
   // A feed section built around posts, Playables, or the watch-history shelf ("Watch it
   // again", whose View all opens the history feed) goes whole, header included.
   var SECTION_MARKER = /"(backstagePostThreadRenderer|backstagePostRenderer|sharedPostRenderer|miniGameCardViewModel)"|"\\/playables|"browseId":"FEhistory"|"\\/feed\\/history|"(text|content|simpleText)":"Watch it again"/;
-  var MARKER = /"(adPlacements|upsellDialogRenderer|richSectionRenderer|backstagePost|sharedPostRenderer|postRenderer|miniGameCardViewModel|adSlots|playerAds|adSlotRenderer|promotedSparkles|promotedVideoRenderer|searchPyvRenderer|displayAdRenderer|bannerPromoRenderer|statementBannerRenderer|mealbarPromoRenderer|adClientParams|brandVideo|merchandiseShelfRenderer|adBreakHeartbeatParams)/;
+  var MARKER = /"(adPlacements|upsellDialogRenderer|richSectionRenderer|backstagePost|sharedPostRenderer|postRenderer|miniGameCardViewModel|adSlots|playerAds|adSlotRenderer|promotedSparkles|promotedVideoRenderer|searchPyvRenderer|displayAdRenderer|bannerPromoRenderer|statementBannerRenderer|mealbarPromoRenderer|adClientParams|brandVideo|merchandiseShelfRenderer|adBreakHeartbeatParams|radioRenderer|compactRadioRenderer|contentId":"RD)/;
   var DATA_URL = /\\/youtubei\\/v1\\/(player|next|browse|search|reel|get_watch|guide|navigation\\/resolve_url)|\\/(watch|playlist)\\?|[?&]pbj=1/;
   var AD_URL = /\\/pagead\\/|\\/api\\/stats\\/ads|\\/ptracking|\\/get_midroll_|doubleclick\\.net|googleadservices\\.com|googlesyndication\\.com|\\/youtubei\\/v1\\/player\\/ad_break|\\/pcs\\/activeview|\\/ad_data_204|\\/generate_204\\?.*ad_/;
 
@@ -69,6 +71,11 @@ export const YOUTUBE_SHIELD = `
       if (Object.prototype.hasOwnProperty.call(value, AD_ITEM_KEYS[i])) {
         return true;
       }
+    }
+    // A Mix: an automatic playlist, such as My Mix, whose id starts with RD.
+    var lockup = value.lockupViewModel;
+    if (lockup && typeof lockup.contentId === 'string' && /^RD/.test(lockup.contentId)) {
+      return true;
     }
     var rich = value.richItemRenderer && value.richItemRenderer.content;
     if (rich && hasAdItem(rich)) {
@@ -351,7 +358,12 @@ export const YOUTUBE_SHIELD = `
     'ytm-compact-video-renderer:has(a[href^="/shorts/"])',
     'ytm-pivot-bar-item-renderer:has(.pivot-shorts)',
     'ytm-pivot-bar-item-renderer:has([class*="shorts" i])',
-    'ytm-chip-cloud-chip-renderer:has(a[href*="/shorts"])'
+    'ytm-chip-cloud-chip-renderer:has(a[href*="/shorts"])',
+    'ytm-radio-renderer',
+    'ytm-compact-radio-renderer',
+    'ytm-rich-item-renderer:has(a[href*="list=RD"])',
+    'ytm-video-with-context-renderer:has(a[href*="list=RD"])',
+    'ytm-compact-video-renderer:has(a[href*="list=RD"])'
   ];
   // One rule per selector, so a selector this engine cannot parse drops only itself.
   // The app already keeps the page clear of the system bars, but Android WebViews still
@@ -669,12 +681,89 @@ export const YOUTUBE_SHIELD = `
   // In-page navigation does not reach the native history state, so the page reports whether
   // it can go back; Android hardware back reads it.
   // It also reports whether a video is playing, so the app keeps the screen awake only then.
+  // It reports fullscreen too, so the app turns to landscape for it.
   var reported = '';
+
+  // Whether a video fills the screen: the page's fullscreen, or iPhone's own video player.
+  function isFullscreen() {
+    if (document.fullscreenElement || document.webkitFullscreenElement) {
+      return true;
+    }
+    var all = document.querySelectorAll('video');
+    for (var i = 0; i < all.length; i += 1) {
+      if (all[i].webkitDisplayingFullscreen) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function onWatchPage() {
+    return /^\\/(watch|live)\\b/.test(window.location.pathname);
+  }
+
+  // Turning to landscape on a watch page fills the screen with the video, as the YouTube app
+  // does. The app turns itself to landscape when the phone is turned, even with rotation
+  // locked; the page may enter fullscreen only while it handles that orientation change.
+  function enterFullscreen() {
+    if (isFullscreen() || !onWatchPage()) {
+      return;
+    }
+    var player = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
+    if (!player) {
+      return;
+    }
+    var target = (player.closest && player.closest('#player-container-id, .player-container, ytm-player')) || player;
+    try {
+      var request = target.requestFullscreen ? target.requestFullscreen() : target.webkitRequestFullscreen && target.webkitRequestFullscreen();
+      if (request && request.catch) {
+        request.catch(function () {});
+      }
+      stats.rotated = (stats.rotated || 0) + 1;
+    } catch (_) {}
+  }
+
+  function isLandscape() {
+    try {
+      if (window.screen.orientation && window.screen.orientation.type) {
+        return window.screen.orientation.type.indexOf('landscape') === 0;
+      }
+    } catch (_) {}
+    return window.innerWidth > window.innerHeight;
+  }
+
+  function onOrientation() {
+    if (isLandscape()) {
+      enterFullscreen();
+    }
+  }
+  try {
+    window.screen.orientation.addEventListener('change', onOrientation);
+  } catch (_) {
+    window.addEventListener('orientationchange', onOrientation);
+  }
+
+  // The app calls this when the phone is turned upright again.
+  window.__dannerUpright = function () {
+    if (!isFullscreen()) {
+      return;
+    }
+    try {
+      if (document.exitFullscreen) {
+        document.exitFullscreen().catch(function () {});
+      } else if (document.webkitExitFullscreen) {
+        document.webkitExitFullscreen();
+      }
+    } catch (_) {}
+  };
+
   function reportBack() {
     var canGoBack = !!(window.navigation && window.navigation.canGoBack);
+    var fullscreen = isFullscreen();
+    var watch = onWatchPage();
     // Muted previews in the feed do not count: only a watch or live page, or fullscreen.
     var playing = false;
-    var watching = /^\\/(watch|live)\\b/.test(window.location.pathname) || !!document.fullscreenElement;
+    var watching = watch || fullscreen;
     var videos = watching ? document.querySelectorAll('video') : [];
     for (var v = 0; v < videos.length; v += 1) {
       if (!videos[v].paused && !videos[v].ended && videos[v].readyState > 2) {
@@ -682,16 +771,20 @@ export const YOUTUBE_SHIELD = `
       }
     }
     stats.playing = playing;
-    var state = canGoBack + ':' + playing;
+    stats.fullscreen = fullscreen;
+    var state = canGoBack + ':' + playing + ':' + fullscreen + ':' + watch;
     if (state === reported || !window.ReactNativeWebView) {
       return;
     }
     reported = state;
     try {
-      window.ReactNativeWebView.postMessage(JSON.stringify({ canGoBack: canGoBack, playing: playing, source: 'danner-youtube' }));
+      window.ReactNativeWebView.postMessage(JSON.stringify({ canGoBack: canGoBack, fullscreen: fullscreen, playing: playing, source: 'danner-youtube', watch: watch }));
     } catch (_) {}
   }
 
+  document.addEventListener('fullscreenchange', function () {
+    reportBack();
+  });
   setInterval(function () {
     ensureStyle();
     handleAd();

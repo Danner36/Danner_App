@@ -376,9 +376,13 @@ async function main() {
       })()`);
       log(`not playing: ${JSON.stringify(overlay)}; screenshot ${shot}`);
     }
+    const beforeBack = await page.evaluate(`JSON.stringify({ fullscreen: !!document.fullscreenElement, canGoBack: !!(window.navigation && window.navigation.canGoBack), path: location.pathname })`);
     adb('shell', 'input', 'keyevent', 'KEYCODE_BACK');
     await delay(3000);
     const back = await page.evaluate(`location.pathname`);
+    if (back !== '/results') {
+      log(`before Back: ${beforeBack}`);
+    }
     check(back === '/results', `Back returns to the results page (${back})`);
   }
 
