@@ -23,15 +23,15 @@
       "trustedHosts": []
     },
     {
-      "eventId": "401873107",
+      "eventId": "401873123",
       "gameDates": [
-        "2026-12-06"
+        "2026-12-14"
       ],
       "gameNumbers": [
         1
       ],
       "kind": "web",
-      "url": "https://gooz.aapmains.net/new-stream-embed/62043?ad=111",
+      "url": "https://gooz.aapmains.net/new-stream-embed/62633?ad=111",
       "allowInsecureHttp": false,
       "trustedHosts": [],
       "source": "pipeline"
