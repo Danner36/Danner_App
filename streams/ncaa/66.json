@@ -23,36 +23,6 @@
       "trustedHosts": []
     },
     {
-      "sport": "womens-basketball",
-      "eventId": "401917936",
-      "gameDates": [
-        "2026-12-09"
-      ],
-      "gameNumbers": [
-        1
-      ],
-      "kind": "web",
-      "url": "https://gooz.aapmains.net/new-stream-embed/62252?ad=111",
-      "allowInsecureHttp": false,
-      "trustedHosts": [],
-      "source": "pipeline"
-    },
-    {
-      "sport": "mens-basketball",
-      "eventId": "401909778",
-      "gameDates": [
-        "2026-12-10"
-      ],
-      "gameNumbers": [
-        1
-      ],
-      "kind": "web",
-      "url": "https://gooz.aapmains.net/new-stream-embed/62303?ad=111",
-      "allowInsecureHttp": false,
-      "trustedHosts": [],
-      "source": "pipeline"
-    },
-    {
       "sport": "mens-basketball",
       "eventId": "401909779",
       "gameDates": [
@@ -63,6 +33,21 @@
       ],
       "kind": "web",
       "url": "https://gooz.aapmains.net/new-stream-embed/62601?ad=111",
+      "allowInsecureHttp": false,
+      "trustedHosts": [],
+      "source": "pipeline"
+    },
+    {
+      "sport": "mens-basketball",
+      "eventId": "401909780",
+      "gameDates": [
+        "2026-12-18"
+      ],
+      "gameNumbers": [
+        1
+      ],
+      "kind": "web",
+      "url": "https://gooz.aapmains.net/new-stream-embed/62907?ad=111",
       "allowInsecureHttp": false,
       "trustedHosts": [],
       "source": "pipeline"
