@@ -24,31 +24,16 @@
       "trustedHosts": []
     },
     {
-      "sport": "womens-basketball",
-      "eventId": "401911738",
+      "sport": "football",
+      "eventId": "401874296",
       "gameDates": [
-        "2026-11-08"
+        "2026-12-19"
       ],
       "gameNumbers": [
         1
       ],
       "kind": "web",
-      "url": "https://gooz.aapmains.net/new-stream-embed/59640?ad=111",
-      "allowInsecureHttp": false,
-      "trustedHosts": [],
-      "source": "pipeline"
-    },
-    {
-      "sport": "mens-basketball",
-      "eventId": "401920378",
-      "gameDates": [
-        "2026-11-10"
-      ],
-      "gameNumbers": [
-        1
-      ],
-      "kind": "web",
-      "url": "https://gooz.aapmains.net/new-stream-embed/59758?ad=111",
+      "url": "https://gooz.aapmains.net/new-stream-embed/62919?ad=111",
       "allowInsecureHttp": false,
       "trustedHosts": [],
       "source": "pipeline"
