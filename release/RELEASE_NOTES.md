@@ -30,3 +30,4 @@ Install only from the in-app update or this repository's releases. Any other cop
 - Offline United States location map
 - Launch check for a newer GitHub release, with Yes installing the Android APK or opening SideStore for the iPhone IPA
 - Android player: a tap on a playing video shows its controls instead of pausing it, fullscreen hides the bottom bar, and the `Pop out` button in the video's control bar (or leaving the app) keeps the game playing in a small window over other apps that shows only the video
+- Sending a game to the TV from Android gives the TV a steadier video feed, so it is less likely to stall while starting
