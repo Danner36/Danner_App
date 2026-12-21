@@ -178,7 +178,7 @@ internal class RelaySession(
     private const val SIGNATURE_BYTES = 16
     private const val HMAC_ALGORITHM = "HmacSHA256"
     private const val CACHE_ENTRIES = 12
-    private const val CACHE_BYTES = 32L * 1024L * 1024L
+    private const val CACHE_BYTES = 48L * 1024L * 1024L
     const val MAX_CACHED_OBJECT_BYTES = 8 * 1024 * 1024
   }
 }

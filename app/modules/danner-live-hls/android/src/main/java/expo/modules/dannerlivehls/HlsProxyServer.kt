@@ -50,6 +50,14 @@ internal class HlsProxyServer private constructor(
   /** The session the routes answer for. Null answers every route with 404. */
   @Volatile
   var session: RelaySession? = null
+    set(value) {
+      field = value
+      liveFeed = value?.takeIf { it.kind == RelayKind.HLS }?.let { liveFeedFor(it) }
+      liveFeed?.start()
+    }
+
+  @Volatile
+  private var liveFeed: LiveFeed? = null
 
   private val running = AtomicBoolean(true)
   private val connections = ConcurrentHashMap.newKeySet<ClientConnection>()
@@ -266,13 +274,46 @@ internal class HlsProxyServer private constructor(
     output.flush()
   }
 
+  private fun liveFeedFor(current: RelaySession): LiveFeed {
+    return LiveFeed(
+      isCurrent = { running.get() && session === current },
+      resolveVariant = { liveVariantUrl(current) },
+      fetch = { fetchPlaylist(current, it) },
+      prefetch = { prefetch(current, listOf(it)) },
+      obtain = { loadMedia(current, it) != null || answersMedia(current, it) },
+      path = { current.signedPath(it) },
+    )
+  }
+
+  /** The media playlist to follow, or null when the variant's audio is a separate rendition. */
+  private fun liveVariantUrl(current: RelaySession): String? {
+    val source = fetchPlaylist(current, current.sourceUrl)
+    val master = HlsMaster.parse(source.body, source.finalUrl)
+    val variant = master?.selected ?: return current.sourceUrl
+    return if (master.audioGroup(variant).any { it.uri != null }) null else variant.url
+  }
+
+  /** True for a segment that exists but is larger than one cache entry. */
+  private fun answersMedia(current: RelaySession, url: String): Boolean {
+    return try {
+      RelayUpstream.open(URL(url), current.referer, range = "bytes=0-1", identity = true).use {
+        it.status == 200 || it.status == 206
+      }
+    } catch (_: Exception) {
+      false
+    }
+  }
+
   /**
-   * The receiver's entry playlist. The source is re-walked on every read: the provider hands
-   * out a fresh variant host and time-limited segment URLs each time, so a cached walk goes
-   * stale within minutes. A variant with separate audio renditions gets a small master that
-   * names those renditions and the variant; any other variant is answered directly.
+   * The receiver's entry playlist. A plain live stream is answered from its [LiveFeed]. For
+   * anything else the source is walked again on every read, because its segment URLs are
+   * time-limited. A variant with separate audio renditions gets a small master that names
+   * those renditions and the variant; any other variant is answered directly.
    */
   private fun hlsEntry(current: RelaySession): String {
+    if (session === current) {
+      liveFeed?.playlist()?.let { return it }
+    }
     val source = fetchPlaylist(current, current.sourceUrl)
     val master = HlsMaster.parse(source.body, source.finalUrl)
     val variant = master?.selected

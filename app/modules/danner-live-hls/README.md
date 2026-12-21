@@ -25,6 +25,14 @@ in 8108–8127, so a Cast receiver can play a stream the provider serves only to
   `/<token>/s?u=<base64url>&k=<signature>`; relative URIs resolve against the URL after
   redirects. `segmentFormat` is `fmp4` when the playlist has `#EXT-X-MAP` or CMAF segment names,
   else `ts`; `live` is false only when the playlist has `#EXT-X-ENDLIST`.
+- Android answers a plain live HLS stream from its own playlist (`LiveFeed`, `LiveWindow`)
+  instead of forwarding the provider's. It polls one variant host, numbers segments itself so
+  the playlist never moves backwards, lists up to 8 segments, and lists a segment only once it
+  can be fetched. A segment still missing after 10 seconds is skipped with a discontinuity.
+  The provider lists about 12 seconds, stalls, disagrees between hosts, and names segments that
+  still answer 404. Encrypted, fMP4, ended, and separate-audio playlists are forwarded as
+  before. iPhone still forwards the provider's playlist. `LiveWindowTest` covers the rules:
+  `./gradlew :danner-live-hls:testDebugUnitTest` in `app/android`.
 - DASH: `/<token>/live.mpd` re-fetches the manifest on each read, removes `<Location>`, and
   points every `BaseURL` and absolute segment template at a signed relay directory,
   `/<token>/d/<base64url dir>/<signature>/…`. `live` follows the MPD `type="dynamic"`.
