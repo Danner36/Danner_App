@@ -175,6 +175,11 @@ const readLogcat = async () => {
   return `${result.stdout}\n${result.stderr}`;
 };
 
+const relayServiceRunning = async () => {
+  const services = await adb(['shell', 'dumpsys', 'activity', 'services', packageName]);
+  return services.includes('expo.modules.dannerlivehls');
+};
+
 const screenSize = async () => {
   const output = await adb(['shell', 'wm', 'size']);
   const match = /(\d+)x(\d+)/.exec(output);
@@ -465,6 +470,27 @@ try {
     throw new Error(`TV send found no page video. ${noPageVideo}`);
   }
   findings.push(`tv-deny=send-proceeds (${tvSend})`);
+
+  // Closing the player stops its relay, and with it the service that keeps the phone awake.
+  if (tvSend.startsWith('relay http')) {
+    if (!(await relayServiceRunning())) {
+      throw new Error('The relay started without its foreground service.');
+    }
+    // The TV chooser covers the player, so the first Back closes the chooser.
+    await waitFor('player closed with Back', 30_000, async () => {
+      const labels = await dumpLabels();
+      if (labels.includes('Return to Danner Apps') && !labels.includes('Close video')) {
+        return true;
+      }
+      await adb(['shell', 'input', 'keyevent', '4']);
+      await sleep(1_500);
+      return false;
+    }).catch(async (error) => {
+      throw new Error(`${error.message}. ${await dumpLabels()}`);
+    });
+    await waitFor('relay stopped with the player', 10_000, async () => !(await relayServiceRunning()));
+    findings.push('back-from-tv-send=relay stopped');
+  }
 
   process.stdout.write(`${findings.join('\n')}\n`);
 } catch (error) {
