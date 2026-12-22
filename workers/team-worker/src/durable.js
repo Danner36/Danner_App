@@ -26,9 +26,9 @@ export class TeamGate extends GateShell {
     this.gate = new TeamGateCore(ctx.storage, readLimits(env));
   }
 
-  async reserve(ip, eventId) {
+  async reserve(ip, eventId, options) {
     await this.scheduleSweep();
-    return this.gate.reserve(ip, eventId);
+    return this.gate.reserve(ip, eventId, options);
   }
 
   release(reservation) {
@@ -61,6 +61,10 @@ export class TeamGate extends GateShell {
   async claimPrefetch(eventId, options) {
     await this.scheduleSweep();
     return this.gate.claimPrefetch(eventId, options);
+  }
+
+  returnPrefetch(eventId, attempt) {
+    return this.gate.returnPrefetch(eventId, attempt);
   }
 }
 

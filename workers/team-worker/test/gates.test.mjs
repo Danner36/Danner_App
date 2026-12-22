@@ -92,6 +92,67 @@ test('TeamGate per-game cap applies after the cooldown and IP checks', async () 
   assert.equal((await gate.reserve(IP, '402')).ok, true);
 });
 
+test('TeamGate per-game cap lets one more run through after the wait it reports', async () => {
+  const { clock, gate } = teamGate({ cooldownSeconds: 0, gameDispatchMax: 1, ipTeamDispatchPer10Min: 99 });
+  await gate.reserve(IP, '401');
+  clock.now += 60_000;
+  const refused = await gate.reserve(IP, '401');
+  assert.deepEqual(refused, { code: 'game_limit', ok: false, retryAfterSeconds: 3540 });
+  clock.now += 3540 * 1000;
+  assert.equal((await gate.reserve(IP, '401')).ok, true);
+  clock.now += 1000;
+  assert.equal((await gate.reserve(IP, '401')).code, 'game_limit');
+});
+
+test('TeamGate keeps refusing every run when the per-game cap is 0', async () => {
+  const { clock, gate } = teamGate({ gameDispatchMax: 0 });
+  assert.equal((await gate.reserve(IP, '401')).code, 'game_limit');
+  clock.now += 24 * 60 * 60_000;
+  assert.equal((await gate.reserve(IP, '401')).code, 'game_limit');
+});
+
+test('TeamGate does not count a prefetch run against the per-game cap or its wait', async () => {
+  const { clock, gate } = teamGate({ cooldownSeconds: 0, gameDispatchMax: 1, ipTeamDispatchPer10Min: 99 });
+  for (let run = 0; run < 4; run += 1) {
+    assert.equal((await gate.reserve('prefetch', '401', { counted: false })).ok, true);
+    clock.now += 1000;
+  }
+  assert.equal((await gate.reserve(IP, '401')).ok, true);
+  clock.now += 60_000;
+  const prefetch = await gate.reserve('prefetch', '401', { counted: false });
+  assert.equal(prefetch.ok, true, 'and the cap does not stop prefetch');
+  clock.now += 1000;
+  assert.equal((await gate.reserve(IP, '401')).retryAfterSeconds, 3539, 'the wait runs from the counted run');
+  await gate.release(prefetch.reservation);
+  assert.equal((await gate.reserve(IP, '401')).code, 'game_limit', 'releasing a prefetch run frees no counted run');
+});
+
+test('TeamGate holds a third run while two are unreported, for at most 10 minutes', async () => {
+  const { clock, gate } = teamGate({ ipTeamDispatchPer10Min: 99 });
+  for (let run = 0; run < 2; run += 1) {
+    assert.equal((await gate.reserve(IP, '401')).ok, true);
+    await gate.markQueued('401');
+    clock.now += 180_000;
+  }
+  assert.deepEqual(await gate.reserve(IP, '401'), { code: 'in_progress', ok: false, retryAfterSeconds: 420 });
+  assert.equal((await gate.reserve(IP, '402')).ok, true, 'another game is not held');
+  clock.now += 420_000;
+  assert.equal((await gate.reserve(IP, '401')).ok, true, 'lost reports do not block the game');
+});
+
+test('TeamGate returns a prefetch attempt once and keeps the retry wait', async () => {
+  const { clock, gate } = teamGate();
+  const options = { maxAttempts: 1, retryMs: 600_000 };
+  const claim = await gate.claimPrefetch('401', options);
+  await gate.returnPrefetch('401', claim.attempt);
+  await gate.returnPrefetch('401', claim.attempt);
+  assert.deepEqual(await gate.claimPrefetch('401', options), { ok: false, reason: 'waiting' });
+  clock.now += 600_000;
+  assert.deepEqual(await gate.claimPrefetch('401', options), { attempt: 1, ok: true });
+  clock.now += 600_000;
+  assert.deepEqual(await gate.claimPrefetch('401', options), { ok: false, reason: 'attempts' });
+});
+
 test('TeamGate release returns the cooldown, the IP count and the game count', async () => {
   const { clock, gate } = teamGate({ cooldownSeconds: 180, gameDispatchMax: 1, ipTeamDispatchPer10Min: 1 });
   const first = await gate.reserve(IP, '401');

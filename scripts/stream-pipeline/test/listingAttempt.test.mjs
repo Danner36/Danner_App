@@ -584,6 +584,48 @@ test('the configured league hints, not a fixed list, set the listing-folder scor
   assert.equal(none.result.failure, 'ambiguous_link');
 });
 
+async function attemptWithAnchors(pathnames, options) {
+  const anchors = pathnames.map((pathname) => ({ getAttribute: () => `https://listing-one.test${pathname}` }));
+  const page = new DomPage({ gameHtml: EMBED_URL }, anchors);
+  const result = await extractFromListing(LISTING_URL, {
+    ...options,
+    sourceAttempt: {
+      context: { newPage: async () => page },
+      embedWaitMs: 0,
+      playerScanMs: 0,
+      linkWaitMs: 0,
+      privateHosts: new Set(),
+    },
+    timeoutSeconds: 30,
+  });
+  return { page, result };
+}
+
+test('the page query finds a link by any alternative needle and logs each one', async () => {
+  const { page, result } = await attemptWithAnchors(['/ncaa-women/iowa-hawkeyes-connecticut-huskies/1', '/ncaa-women/a-b/2'], {
+    hrefNeedles: ['uconn-huskies', 'connecticut-huskies'],
+    opponentName: 'Iowa Hawkeyes',
+    requireOpponent: true,
+  });
+  assert.equal(result.playerUrl, EMBED_URL);
+  assert.equal(page.url(), 'https://listing-one.test/ncaa-women/iowa-hawkeyes-connecticut-huskies/1');
+  assert.ok(result.logLines.some((line) => line.includes('containing "uconn-huskies" or "connecticut-huskies"')));
+});
+
+test('a listing with only the other sport\'s link opens no page and says so without the host', async () => {
+  const { page, result } = await attemptWithAnchors(['/cfb/ohio-state-buckeyes-michigan-wolverines/1'], {
+    hrefNeedles: ['ohio-state-buckeyes'],
+    leagueHints: ['/ncaa-women/'],
+    opponentName: 'VCU Rams',
+    otherSportHints: ['/cfb/', '/ncaa-men/'],
+    requireOpponent: true,
+  });
+  assert.equal(result.failure, 'link_not_found');
+  assert.equal(page.url(), LISTING_URL);
+  assert.ok(result.logLines.some((line) => line.startsWith("Only links for the school's other sports are listed: /cfb/")));
+  assert.equal(result.logLines.join(' ').includes('listing-one.test'), false);
+});
+
 async function attemptWithSettle(script, linkWaitMs) {
   const page = new FakePage(script);
   const startedAt = Date.now();

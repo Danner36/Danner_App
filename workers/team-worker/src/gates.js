@@ -7,7 +7,11 @@ const HOUR_MS = 60 * MINUTE_MS;
 const IN_FLIGHT_TTL_MS = 20 * MINUTE_MS;
 const RUN_STATE_TTL_MS = 30 * MINUTE_MS;
 const GAME_RECORD_TTL_MS = 48 * HOUR_MS;
-const GAME_LIMIT_RETRY_SECONDS = 3600;
+// After the per-game cap, one more run is allowed this long after the last one.
+const GAME_LIMIT_WAIT_MS = HOUR_MS;
+// How long two unreported runs of one game hold back a third. Nearly every run ends well inside it,
+// and lost reports do not block the game for longer.
+const PENDING_RUN_WAIT_MS = TEN_MINUTES_MS;
 const SEEN_RUNS_MAX = 20;
 const REQUESTED_STEP = { k: 0, n: 0, step: 'requested' };
 const DAY_MS = 24 * HOUR_MS;
@@ -130,9 +134,10 @@ export class TeamGateCore {
     return item !== undefined && nowMs - item.at < RUN_STATE_TTL_MS;
   }
 
-  // Checks the cooldown, the IP+team limit and the per-game cap in that order. An allowed call
-  // counts against all three until `release` undoes it.
-  async reserve(ip, eventId) {
+  // Checks the cooldown, the runs still going, the IP+team limit and the per-game cap in that
+  // order. An allowed call counts against the limits until `release` undoes it. `counted: false` is
+  // a prefetch run: it has its own attempt limit and leaves the per-game cap to the people asking.
+  async reserve(ip, eventId, { counted = true } = {}) {
     const nowMs = this.now();
     const game = await this.game(eventId);
     const cooldownMs = this.limits.cooldownSeconds * 1000;
@@ -149,6 +154,17 @@ export class TeamGateCore {
       };
     }
 
+    // GitHub keeps one running and one pending run per team and sport, and a third cancels the
+    // pending one, which then never reports. The caller waits on the pending run instead.
+    const pendingUntil = game.lastDispatchAt + PENDING_RUN_WAIT_MS;
+    if (game.state?.code === 'queued' && game.state.outstanding >= 2 && nowMs < pendingUntil) {
+      return {
+        code: 'in_progress',
+        ok: false,
+        retryAfterSeconds: Math.max(1, Math.ceil((pendingUntil - nowMs) / 1000)),
+      };
+    }
+
     const ipKey = `ip:${ip}`;
     const stamps = recent(await this.storage.get(ipKey), nowMs, TEN_MINUTES_MS);
     if (stamps.length >= this.limits.ipTeamDispatchPer10Min) {
@@ -158,23 +174,37 @@ export class TeamGateCore {
         retryAfterSeconds: retryAfterSeconds(stamps, nowMs, TEN_MINUTES_MS),
       };
     }
-    if (game.runs >= this.limits.gameDispatchMax) {
-      return { code: 'game_limit', ok: false, retryAfterSeconds: GAME_LIMIT_RETRY_SECONDS };
+    const previousLastCountedAt = game.lastCountedAt ?? game.lastDispatchAt;
+    const capLiftsAt = previousLastCountedAt + GAME_LIMIT_WAIT_MS;
+    if (counted && game.runs >= this.limits.gameDispatchMax && (this.limits.gameDispatchMax === 0 || nowMs < capLiftsAt)) {
+      return {
+        code: 'game_limit',
+        ok: false,
+        retryAfterSeconds: Math.max(1, Math.ceil((Math.max(capLiftsAt, nowMs) - nowMs) / 1000)),
+      };
     }
 
     const previousLastDispatchAt = game.lastDispatchAt;
     game.lastDispatchAt = nowMs;
-    game.runs += 1;
+    if (counted) {
+      game.lastCountedAt = nowMs;
+      game.runs += 1;
+    }
     await this.storage.put(ipKey, [...stamps, nowMs]);
     await this.storage.put(this.gameKey(eventId), game);
-    return { ok: true, reservation: { at: nowMs, eventId, ip, previousLastDispatchAt } };
+    return { ok: true, reservation: { at: nowMs, counted, eventId, ip, previousLastCountedAt, previousLastDispatchAt } };
   }
 
-  async release({ at, eventId, ip, previousLastDispatchAt }) {
+  async release({ at, counted = true, eventId, ip, previousLastCountedAt, previousLastDispatchAt }) {
     const ipKey = `ip:${ip}`;
     await storeList(this.storage, ipKey, withoutOne(await this.storage.get(ipKey), at));
     const game = await this.game(eventId);
-    game.runs = Math.max(0, game.runs - 1);
+    if (counted) {
+      game.runs = Math.max(0, game.runs - 1);
+      if (game.lastCountedAt === at) {
+        game.lastCountedAt = previousLastCountedAt;
+      }
+    }
     if (game.lastDispatchAt === at) {
       game.lastDispatchAt = previousLastDispatchAt;
     }
@@ -260,6 +290,16 @@ export class TeamGateCore {
     game.prefetch = { at: nowMs, attempts: attempts + 1 };
     await this.storage.put(this.gameKey(eventId), game);
     return { attempt: attempts + 1, ok: true };
+  }
+
+  // Gives a claimed attempt back when its run could not be started. The claim's time stays, so the
+  // next try still waits `retryMs` and a failing GitHub is not asked on every tick.
+  async returnPrefetch(eventId, attempt) {
+    const game = await this.game(eventId);
+    if (game.prefetch?.attempts === attempt) {
+      game.prefetch = { ...game.prefetch, attempts: attempt - 1 };
+      await this.storage.put(this.gameKey(eventId), game);
+    }
   }
 
   // { state, progress, entry } for the game. `progress` is undefined when no step is recorded, and

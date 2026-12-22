@@ -94,6 +94,7 @@ export function gameFromEspnEvent(event, team) {
     gameNumber: 1,
     gamePk,
     officialDate: officialDateInZone(new Date(event.date), team.officialDateZone),
+    opponentId: opponent.id,
     opponentName: opponent.name,
     ...(team.sport ? { sport: team.sport } : {}),
     status: espnContestStatus(statusType),

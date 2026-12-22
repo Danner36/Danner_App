@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -112,6 +112,60 @@ test('only staging deploys with a global cap of 0, and the deploy line uses it',
   assert.match(WRANGLER, /^GLOBAL_DISPATCH_PER_HOUR = 60$/m);
 });
 
+// On Windows a plain "bash" can be WSL's, so Git's own is used.
+function bashPath() {
+  if (process.platform !== 'win32') {
+    return 'bash';
+  }
+  const gitCore = execFileSync('git', ['--exec-path'], { encoding: 'utf8' }).trim();
+  return path.join(gitCore, '..', '..', '..', 'bin', 'bash.exe');
+}
+
+// Runs the release workflow's own health loop against a stand-in curl.
+function releaseHealth(answers) {
+  const release = read(REPO_ROOT, '.github', 'workflows', 'release.yml');
+  const start = release.indexOf('          health="$RUNNER_TEMP/worker-health.json"');
+  const script = release.slice(start, release.indexOf('\n\n', start)).replace(/^ {10}/gm, '');
+  assert.match(script, /\/health\?deep=1/);
+  const directory = mkdtempSync(path.join(tmpdir(), 'release-health-'));
+  const stub = `
+sleep() { :; }
+jq() { grep -q '"github":"ok"' "$3"; }
+curl() {
+  count=$(( $(cat "$RUNNER_TEMP/count" 2>/dev/null || echo 0) + 1 )); echo "$count" > "$RUNNER_TEMP/count"
+  while [ "$1" != '--output' ]; do shift; done
+  case "$count" in
+${answers.map(([status, github], index) => `    ${index + 1}) printf '{"github":"${github}"}' > "$2"; printf '${status}';;`).join('\n')}
+  esac
+}`;
+  try {
+    const run = spawnSync(bashPath(), ['--noprofile', '--norc', '-eo', 'pipefail', '-c', `${stub}\n${script}`], {
+      encoding: 'utf8',
+      env: { ...process.env, RUNNER_TEMP: directory.replaceAll('\\', '/'), WORKER_URL: 'https://worker.test/' },
+    });
+    return { log: `${run.stdout}${run.stderr}`, status: run.status };
+  } finally {
+    rmSync(directory, { force: true, recursive: true });
+  }
+}
+
+test('a release stops when the Worker is down or cannot read GitHub, and never prints its origin', () => {
+  const ok = [200, 'ok'];
+  const noGithub = [200, 'error'];
+  const down = [503, 'ok'];
+  for (const [answers, status, line] of [
+    [[ok], 0, /reads GitHub/],
+    [[noGithub, down, ok], 0, /reads GitHub/],
+    [[noGithub, noGithub, noGithub], 1, /::error::The Worker is up but cannot read GitHub.*WORKER_GITHUB_PAT/],
+    [[down, down, down], 1, /::error::The Worker \/health route answered 503, not 200/],
+  ]) {
+    const result = releaseHealth(answers);
+    assert.equal(result.status, status, result.log);
+    assert.match(result.log, line);
+    assert.doesNotMatch(result.log, /worker\.test/);
+  }
+});
+
 function secretsFor(env) {
   const deploy = job('deploy');
   const start = deploy.indexOf("node -e '") + "node -e '".length;
@@ -148,6 +202,12 @@ test('rotate_key with a previous key writes it, and a plain deploy leaves it alo
     const secrets = secretsFor({ APP_KEY_PREVIOUS: value, ROTATE_KEY: 'false' });
     assert.equal(Object.hasOwn(secrets, 'APP_KEY_PREVIOUS'), false);
   }
+});
+
+test('the TeamGate shell forwards every gate argument', () => {
+  const shell = read(WORKER_DIR, 'src', 'durable.js');
+  assert.match(shell, /reserve\(ip, eventId, options\) \{[^}]*this\.gate\.reserve\(ip, eventId, options\)/);
+  assert.match(shell, /returnPrefetch\(eventId, attempt\) \{[^}]*this\.gate\.returnPrefetch\(eventId, attempt\)/);
 });
 
 test('the entry module re-exports both Durable Object classes', () => {

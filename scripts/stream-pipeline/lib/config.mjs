@@ -158,6 +158,12 @@ function matchingProblem(matching, catalog) {
     if (rule.requireOpponent !== undefined && typeof rule.requireOpponent !== 'boolean') {
       return `matching.leagues entry ${position} requireOpponent must be true or false.`;
     }
+    if (rule.sports !== undefined && !isObject(rule.sports)) {
+      return `matching.leagues entry ${position} sports is not an object.`;
+    }
+    if (Object.values(rule.sports ?? {}).some((sport) => !isObject(sport) || !isHintList(sport.leagueHints))) {
+      return `matching.leagues entry ${position} sports must each hold a leagueHints list of text values.`;
+    }
   }
   return teamRulesProblem(matching.teams, 'matching.teams', catalog);
 }
@@ -198,17 +204,46 @@ function teamRules(config, source, team) {
   return [...keys.map((key) => perSource[key]), ...keys.map((key) => global[key])].filter(Boolean);
 }
 
+// The alternatives a listing link may match, any one of them. The catalog lists other spellings of
+// the team, one per alternative. A config rule's list narrows one link instead, so its needles stay
+// together as a single alternative that must match in full.
 export function hrefNeedlesFor(config, source, team) {
-  return teamRules(config, source, team).find((rule) => rule.hrefNeedles?.length)?.hrefNeedles ?? team.hrefNeedles;
+  const needles = teamRules(config, source, team).find((rule) => rule.hrefNeedles?.length)?.hrefNeedles;
+  if (!needles) {
+    return team.hrefNeedles;
+  }
+  return needles.length === 1 ? needles : [needles];
 }
 
+// One school's sports share a slug, so a school's link must always name the opponent and no config
+// value waives that. For a pro team it is a choice, off unless the config turns it on.
 export function requireOpponentFor(config, source, team) {
+  if (team.sport) {
+    return true;
+  }
   const rule = teamRules(config, source, team).find((candidate) => candidate.requireOpponent !== undefined);
   return (rule?.requireOpponent ?? config.matching?.leagues?.[team.league]?.requireOpponent) === true;
 }
 
+// The listing folders that hold this team's games. A school's sport has its own.
 export function leagueHintsFor(config, team) {
-  return config.matching?.leagues?.[team.league]?.leagueHints ?? config.matching?.defaultLeagueHints ?? [];
+  const league = config.matching?.leagues?.[team.league];
+  return (
+    league?.sports?.[team.sport]?.leagueHints ?? league?.leagueHints ?? config.matching?.defaultLeagueHints ?? []
+  );
+}
+
+// The folders that hold only the school's other sports. A folder two sports share is in neither
+// sport's list here, so the opponent decides there.
+export function otherSportHintsFor(config, team) {
+  if (!team.sport) {
+    return [];
+  }
+  const own = new Set(leagueHintsFor(config, team).map((hint) => hint.toLowerCase()));
+  return Object.entries(config.matching?.leagues?.[team.league]?.sports ?? {})
+    .filter(([sport]) => sport !== team.sport)
+    .flatMap(([, rule]) => rule.leagueHints)
+    .filter((hint) => !own.has(hint.toLowerCase()));
 }
 
 export function graceMinutesFor(config, team) {

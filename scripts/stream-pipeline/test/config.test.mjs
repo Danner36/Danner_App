@@ -12,6 +12,7 @@ import {
   hrefNeedlesFor,
   leagueHintsFor,
   mergeConfig,
+  otherSportHintsFor,
   readDefaults,
   readSecretConfig,
   requireOpponentFor,
@@ -113,6 +114,7 @@ const INVALID = [
   ['an unknown key on a source', (secret) => { secret.sources[1].matching = { teams: { 'nfl-999': { hrefNeedles: ['x-y'] } } }; }, /source 2 matching\.teams entry 1/],
   ['a needle with a dot', (secret) => { secret.matching = { teams: { 'nfl-17': { hrefNeedles: ['listing.test'] } } }; }, /hrefNeedles/],
   ['an empty needle list', (secret) => { secret.matching = { teams: { 'nfl-17': { hrefNeedles: [] } } }; }, /hrefNeedles/],
+  ['a sport with no folder list', (secret) => { secret.matching = { leagues: { ncaa: { sports: { football: { leagueHints: '/cfb/' } } } } }; }, /sports must each hold a leagueHints list/],
   ['a text requireOpponent', (secret) => { secret.matching = { leagues: { ncaa: { requireOpponent: 'yes' } } }; }, /requireOpponent/],
 ];
 
@@ -185,13 +187,45 @@ test('a needle rule on one source does not touch another source', () => {
   assert.deepEqual(hrefNeedlesFor(config, { number: 2 }, nflTeam), ['site-two']);
 });
 
-test('the opponent rule resolves team rules before the league rule and defaults off', () => {
+test('several needles in one rule stay one alternative that must match in full', () => {
+  const config = { matching: { teams: { 'nfl-17': { hrefNeedles: ['new-england', 'nfl'] } } }, sources: [{}] };
+  assert.deepEqual(hrefNeedlesFor(config, { number: 1 }, nflTeam), [['new-england', 'nfl']]);
+  const uconn = { ...womenTeam, hrefNeedles: ['uconn-huskies', 'connecticut-huskies'], key: 'ncaa-41' };
+  assert.deepEqual(hrefNeedlesFor(config, { number: 1 }, uconn), ['uconn-huskies', 'connecticut-huskies']);
+});
+
+test('for a pro team the opponent rule resolves team rules before the league rule and defaults off', () => {
   const source = { number: 1 };
-  assert.equal(requireOpponentFor({}, source, womenTeam), false);
-  const config = { matching: { leagues: { ncaa: { requireOpponent: true } } }, sources: [{}] };
-  assert.equal(requireOpponentFor(config, source, womenTeam), true);
-  config.matching.teams = { 'ncaa-66': { requireOpponent: false } };
-  assert.equal(requireOpponentFor(config, source, womenTeam), false);
+  assert.equal(requireOpponentFor({}, source, nflTeam), false);
+  const config = { matching: { leagues: { nfl: { requireOpponent: true } } }, sources: [{}] };
+  assert.equal(requireOpponentFor(config, source, nflTeam), true);
+  config.matching.teams = { 'nfl-17': { requireOpponent: false } };
+  assert.equal(requireOpponentFor(config, source, nflTeam), false);
+});
+
+test('a school always requires the opponent, whatever the secret says', async () => {
+  const source = { number: 1 };
+  const secret = { matching: { leagues: { ncaa: { requireOpponent: false } }, teams: { 'ncaa-66': { requireOpponent: false } } } };
+  for (const config of [{}, await readDefaults(), mergeConfig(await readDefaults(), secret)]) {
+    assert.equal(requireOpponentFor(config, source, womenTeam), true);
+  }
+});
+
+test('each school sport has its own folders by default, and league-wide hints in the secret do not blur them', async () => {
+  const defaults = await readDefaults();
+  const oldSecret = { matching: { defaultLeagueHints: ['/stream/'], leagues: { ncaa: { leagueHints: ['/ncaa/'] } } } };
+  for (const config of [defaults, mergeConfig(defaults, oldSecret)]) {
+    assert.deepEqual(leagueHintsFor(config, womenTeam), ['/ncaa-women/', '/ncaab/']);
+    // /ncaab/ is shared, so it is not another sport's folder for either.
+    assert.deepEqual(otherSportHintsFor(config, womenTeam), ['/cfb/', '/ncaaf/', '/ncaa-men/']);
+    assert.deepEqual(otherSportHintsFor(config, { ...womenTeam, sport: 'football' }), ['/ncaa-men/', '/ncaab/', '/ncaa-women/', '/ncaab/']);
+    assert.deepEqual(otherSportHintsFor(config, nflTeam), []);
+  }
+});
+
+test('config.example.json passes the config check', async () => {
+  const example = JSON.parse(await readFile(path.join(path.dirname(defaultsPath), 'config.example.json'), 'utf8'));
+  assert.equal(configProblem(example, mergeConfig(await readDefaults(), example), await loadCatalog()), undefined);
 });
 
 test('league hints and grace come from the league, then the default', () => {

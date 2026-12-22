@@ -531,7 +531,9 @@ export function createApp({
   // the prefetcher, so both pass the same limits. Returns { status, code, message, retryAfterSeconds }.
   async function startRun(env, { eventId, ip, origin, sport, teamKey }) {
     const unavailable = { code: 'busy', message: 'Too many requests.', retryAfterSeconds: GATE_RETRY_SECONDS, status: 503 };
-    const teamReserve = await strictTeamGate(env, teamKey, 'reserve', ip, eventId);
+    const teamReserve = await strictTeamGate(env, teamKey, 'reserve', ip, eventId, {
+      counted: origin !== 'prefetch',
+    });
     if (teamReserve.unavailable) {
       return unavailable;
     }

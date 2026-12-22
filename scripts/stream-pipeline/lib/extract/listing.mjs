@@ -301,12 +301,25 @@ async function readPlayerFromLoadedPage(page, pageUrl, networkUrls) {
   return { found: Boolean(playerUrl), playerUrl, score: playerUrl ? scorePlayerUrl(playerUrl) : -1 };
 }
 
-// An empty result is reported as config_missing, never widened to another team.
+function textList(value) {
+  return (Array.isArray(value) ? value : [])
+    .filter((item) => typeof item === 'string' && item.trim())
+    .map((item) => item.trim().toLowerCase());
+}
+
+// `hrefNeedles` lists alternatives: a link belongs to the team when it holds any one of them. An
+// alternative is one needle, or a list whose needles must all appear. Returned as lists. An empty
+// result is reported as config_missing, never widened to another team.
 function hrefNeedlesFromOptions(options = {}) {
   const values = Array.isArray(options.hrefNeedles) ? options.hrefNeedles : [];
   return values
-    .filter((needle) => typeof needle === 'string' && needle.trim())
-    .map((needle) => needle.trim().toLowerCase());
+    .map((value) => textList(Array.isArray(value) ? value : [value]))
+    .filter((needles) => needles.length > 0);
+}
+
+function matchesNeedles(href, hrefNeedles) {
+  const hrefLower = href.toLowerCase();
+  return hrefNeedles.some((needles) => needles.every((needle) => hrefLower.includes(needle)));
 }
 
 export function slugifyName(value) {
@@ -340,26 +353,41 @@ export function opponentSlugVariants(opponentName) {
   return [...variants].sort((first, second) => second.length - first.length);
 }
 
-function opponentMatchLength(href, needles, variants) {
-  let text;
+function linkPath(href) {
   try {
     const parsed = new URL(href);
-    text = decodeURIComponent(`${parsed.pathname}${parsed.search}`).toLowerCase();
+    return decodeURIComponent(`${parsed.pathname}${parsed.search}`).toLowerCase();
   } catch {
-    return 0;
+    return '';
   }
-  // The team's own tokens are removed first so "iowa-state-cyclones" cannot satisfy an
-  // opponent variant such as "iowa-state".
-  for (const needle of needles) {
-    text = text.split(needle).join(' ');
-  }
-  for (const variant of variants) {
-    const pattern = new RegExp(`(^|[^a-z0-9])${escapeRegExp(variant)}($|[^a-z0-9])`);
-    if (pattern.test(text)) {
-      return variant.length;
-    }
-  }
-  return 0;
+}
+
+// The link's path without the team's own tokens, so "iowa-state-cyclones" cannot satisfy an
+// opponent variant such as "iowa-state".
+function pathWithoutTeam(href, hrefNeedles) {
+  const needles = [...new Set(hrefNeedles.flat())].sort((first, second) => second.length - first.length);
+  return needles.reduce((text, needle) => text.split(needle).join(' '), linkPath(href));
+}
+
+function namesSlug(text, slug) {
+  return new RegExp(`(^|[^a-z0-9])${escapeRegExp(slug)}($|[^a-z0-9])`).test(text);
+}
+
+// How the link names the opponent: `length` of the longest variant it holds (0 for none), and
+// `anotherTeam` when it spells out some other team and not this opponent.
+function opponentMatch(href, { fullSlugs, hrefNeedles, otherTeamSlugs, variants }) {
+  const text = pathWithoutTeam(href, hrefNeedles);
+  const named = [...variants].sort((first, second) => second.length - first.length).find((variant) => namesSlug(text, variant));
+  return {
+    anotherTeam:
+      !fullSlugs.some((slug) => namesSlug(text, slug)) && otherTeamSlugs.some((slug) => namesSlug(text, slug)),
+    length: named?.length ?? 0,
+  };
+}
+
+function isOtherSportLink(href, { leagueHints, otherSportHints }) {
+  const path = linkPath(href);
+  return otherSportHints.some((hint) => path.includes(hint)) && !leagueHints.some((hint) => path.includes(hint));
 }
 
 function listingLinkKey(href) {
@@ -371,63 +399,75 @@ function listingLinkKey(href) {
   }
 }
 
-// Chooses the one listing link for this game. Every needle must appear in the href. When more
-// than one link matches and an opponent is known, the opponent narrows them (the longest
-// matching variant wins); requireOpponent: true also demands the opponent on a lone match.
-// More than one remaining link fails as ambiguous_link unless exactly one carries the highest
-// listing-folder score, so a football link is never published for a basketball game or game 1
-// for game 2.
+// Chooses the one listing link for this game. A link must hold one of the team's needles.
+// - A link in a folder of the school's other sports (`otherSportHints`) is not this game, whatever
+//   it names: men and women can play the same school on one day.
+// - Neither is a link that spells out another catalog team (`otherTeamSlugs`) and not the opponent.
+//   A shared mascot does not save it: "byu-cougars" is not Chicago State.
+// - `requireOpponent`, always on for schools, also refuses a link that names nobody. The opponent
+//   counts as named by its full name, a catalog spelling, its mascot, or a school name of two words
+//   or more, so a listing's own spelling still matches.
+// - Among several, the longest opponent match wins, then the listing-folder score. A tie is
+//   ambiguous_link, so game 1 is never published for game 2.
 export function selectListingLink(links, options = {}) {
-  const needles = hrefNeedlesFromOptions(options);
-  if (needles.length === 0) {
+  const hrefNeedles = hrefNeedlesFromOptions(options);
+  if (hrefNeedles.length === 0) {
     return { failure: 'config_missing', matches: [] };
   }
+  const folders = {
+    leagueHints: textList(options.leagueHints),
+    otherSportHints: textList(options.otherSportHints),
+  };
 
   const seen = new Set();
   const matches = [];
+  const otherSport = [];
   for (const link of links ?? []) {
     const key = typeof link?.href === 'string' && isHttpUrl(link.href) ? listingLinkKey(link.href) : undefined;
     if (!key || seen.has(key)) {
       continue;
     }
-    const hrefLower = link.href.toLowerCase();
-    if (!needles.every((needle) => hrefLower.includes(needle))) {
+    if (!matchesNeedles(link.href, hrefNeedles)) {
       continue;
     }
     seen.add(key);
-    matches.push(link);
+    (isOtherSportLink(link.href, folders) ? otherSport : matches).push(link);
   }
   if (matches.length === 0) {
-    return { failure: 'link_not_found', matches };
+    return { failure: 'link_not_found', matches, otherSport };
   }
 
   let narrowed = matches;
-  const variants = opponentSlugVariants(options.opponentName);
-  const enforceOpponent = options.requireOpponent === true;
-  if (variants.length > 0 && (enforceOpponent || matches.length > 1)) {
-    const scored = matches.map((link) => ({
-      length: opponentMatchLength(link.href, needles, variants),
-      link,
-    }));
-    const best = Math.max(...scored.map((entry) => entry.length));
-    if (best === 0 && enforceOpponent) {
-      return { failure: 'opponent_not_found', matches };
+  const nameVariants = opponentSlugVariants(options.opponentName);
+  const opponentSlugs = textList(options.opponentSlugs);
+  const variants = [...new Set([...nameVariants, ...opponentSlugs])];
+  if (variants.length > 0) {
+    const rules = {
+      fullSlugs: [...nameVariants.slice(0, 1), ...opponentSlugs],
+      hrefNeedles,
+      otherTeamSlugs: textList(options.otherTeamSlugs),
+      variants,
+    };
+    const scored = matches
+      .map((link) => ({ link, ...opponentMatch(link.href, rules) }))
+      .filter((entry) => !entry.anotherTeam);
+    const best = Math.max(0, ...scored.map((entry) => entry.length));
+    if (scored.length === 0 || (best === 0 && options.requireOpponent === true)) {
+      return { failure: 'opponent_not_found', matches, otherSport };
     }
-    if (best > 0) {
-      narrowed = scored.filter((entry) => entry.length === best).map((entry) => entry.link);
-    }
+    narrowed = scored.filter((entry) => entry.length === best).map((entry) => entry.link);
   }
 
   if (narrowed.length > 1) {
     const topScore = Math.max(...narrowed.map((link) => link.score ?? 0));
     const top = narrowed.filter((link) => (link.score ?? 0) === topScore);
     if (top.length !== 1) {
-      return { failure: 'ambiguous_link', matches: narrowed };
+      return { failure: 'ambiguous_link', matches: narrowed, otherSport };
     }
     narrowed = top;
   }
 
-  return { link: narrowed[0], matches };
+  return { link: narrowed[0], matches, otherSport };
 }
 
 export function extractRunsHeaded() {
@@ -812,7 +852,7 @@ async function findInnerLinks(page, options) {
   if (hrefNeedles.length === 0) {
     return [];
   }
-  const leagueHints = (options.leagueHints ?? []).map((hint) => hint.toLowerCase());
+  const leagueHints = textList(options.leagueHints);
 
   return settle(
     () =>
@@ -838,7 +878,7 @@ async function findInnerLinks(page, options) {
 
             const absoluteHref = parsed.toString();
             const hrefLower = absoluteHref.toLowerCase();
-            if (!needles.every((needle) => hrefLower.includes(needle))) {
+            if (!needles.some((group) => group.every((needle) => hrefLower.includes(needle)))) {
               continue;
             }
 
@@ -1077,6 +1117,10 @@ async function openPageWithCapture(context, pageUrl, options) {
 
 function linkFailureLines(selection, options, forLog) {
   const paths = selection.matches.slice(0, 5).map((link) => forLog(link.href));
+  if (selection.failure === 'link_not_found' && selection.otherSport?.length > 0) {
+    const others = selection.otherSport.slice(0, 5).map((link) => forLog(link.href));
+    return [`Only links for the school's other sports are listed: ${others.join(' ')}.`];
+  }
   if (selection.failure === 'ambiguous_link') {
     return [
       `More than one listing link matches this game: ${paths.join(' ')}. Add a distinguishing href needle for this sport.`,
@@ -1095,7 +1139,7 @@ function linkFailureLines(selection, options, forLog) {
 export async function extractFromListing(baseUrl, options = {}) {
   const attempt = options.sourceAttempt ?? {};
   const hrefNeedles = hrefNeedlesFromOptions(options);
-  const hrefNeedle = hrefNeedles.join(' + ');
+  const hrefNeedle = hrefNeedles.map((needles) => needles.join(' + ')).join('" or "');
   const logLines = [];
   const game = options.game;
   const opponentName =
@@ -1106,6 +1150,9 @@ export async function extractFromListing(baseUrl, options = {}) {
     hrefNeedles,
     leagueHints: options.leagueHints,
     opponentName,
+    opponentSlugs: options.opponentSlugs,
+    otherSportHints: options.otherSportHints,
+    otherTeamSlugs: options.otherTeamSlugs,
     requireOpponent: options.requireOpponent === true,
   };
   const privateHosts = attempt.privateHosts ?? new Set();
@@ -1174,7 +1221,7 @@ export async function extractFromListing(baseUrl, options = {}) {
       attempt.linkSettle,
     );
     const innerLink = selection.link;
-    for (const match of selection.matches ?? []) {
+    for (const match of [...(selection.matches ?? []), ...(selection.otherSport ?? [])]) {
       notePrivateUrl(match.href);
     }
 

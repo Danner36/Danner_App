@@ -10,7 +10,7 @@
     }
   ],
   "matching": {
-    "leagues": { "ncaa": { "requireOpponent": false } },
+    "leagues": { "mlb": { "requireOpponent": true } },
     "teams": { "ncaa-66/womens-basketball": { "hrefNeedles": ["iowa-state-cyclones-women"] } }
   }
 }

@@ -8,6 +8,7 @@ import {
   applyOverrides,
   buildSchools,
   fixturesExist,
+  hrefNeedlesForName,
   joinStatsapi,
   mapTeam,
   nextPickable,
@@ -30,6 +31,37 @@ test('slugifyName drops accents and punctuation and joins words', () => {
   assert.equal(slugifyName('Iowa State Cyclones'), 'iowa-state-cyclones');
   assert.equal(slugifyName("St. John's Red Storm"), 'st-johns-red-storm');
   assert.equal(slugifyName('São Paulo & Co.'), 'sao-paulo-co');
+});
+
+test('a name with "&" also gets the spelling that writes it out', () => {
+  assert.deepEqual(hrefNeedlesForName('Prairie View A&M Panthers'), ['prairie-view-am-panthers', 'prairie-view-a-and-m-panthers']);
+  assert.deepEqual(hrefNeedlesForName('William & Mary Tribe'), ['william-mary-tribe', 'william-and-mary-tribe']);
+  assert.deepEqual(hrefNeedlesForName('Iowa State Cyclones'), ['iowa-state-cyclones']);
+});
+
+const CATALOG_DIR = path.resolve(import.meta.dirname, '..', '..', '..', 'catalog');
+const readCatalogFile = (name) => JSON.parse(readFileSync(path.join(CATALOG_DIR, name), 'utf8'));
+const committedTeams = ['mlb', 'nfl', 'ncaa'].flatMap((league) => readCatalogFile(`teams/${league}.json`).teams);
+
+test('the committed needles are what a build writes: the override, else the rule', () => {
+  const overrides = readCatalogFile('overrides.json');
+  for (const team of committedTeams) {
+    assert.deepEqual(team.hrefNeedles, overrides[team.key]?.hrefNeedles ?? hrefNeedlesForName(team.name), team.key);
+  }
+  const needles = (key) => committedTeams.find((team) => team.key === key).hrefNeedles;
+  assert.ok(needles('ncaa-41').includes('connecticut-huskies'));
+  assert.ok(needles('ncaa-2174').includes('detroit-titans'));
+  assert.ok(needles('ncaa-245').includes('texas-a-and-m-aggies'));
+});
+
+test('no alternative spelling can match another team\'s link', () => {
+  for (const team of committedTeams.filter((entry) => entry.hrefNeedles.length > 1)) {
+    for (const other of committedTeams.filter((entry) => entry.key !== team.key)) {
+      for (const needle of team.hrefNeedles) {
+        assert.equal(other.hrefNeedles.some((slug) => slug.includes(needle)), false, `${needle} is inside a needle of ${other.key}`);
+      }
+    }
+  }
 });
 
 test('mapTeam follows the field mapping, with colors prefixed and the default light logo', () => {

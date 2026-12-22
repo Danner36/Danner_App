@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-08T18:10:18.452Z",
+  "generatedAt": "2026-12-22T15:23:37.617Z",
   "league": "ncaa",
   "schemaVersion": 1,
   "teams": [
@@ -75,7 +75,8 @@
       "logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2010.png",
       "conference": "SWAC",
       "hrefNeedles": [
-        "alabama-am-bulldogs"
+        "alabama-am-bulldogs",
+        "alabama-a-and-m-bulldogs"
       ],
       "sports": [
         "football",
@@ -1350,7 +1351,8 @@
       "logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2174.png",
       "conference": "Horizon",
       "hrefNeedles": [
-        "detroit-mercy-titans"
+        "detroit-mercy-titans",
+        "detroit-titans"
       ],
       "sports": [
         "mens-basketball",
@@ -1567,7 +1569,8 @@
       "logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2837.png",
       "conference": "Southland",
       "hrefNeedles": [
-        "east-texas-am-lions"
+        "east-texas-am-lions",
+        "east-texas-a-and-m-lions"
       ],
       "sports": [
         "football",
@@ -1664,7 +1667,8 @@
       "logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/50.png",
       "conference": "SWAC",
       "hrefNeedles": [
-        "florida-am-rattlers"
+        "florida-am-rattlers",
+        "florida-a-and-m-rattlers"
       ],
       "sports": [
         "football",
@@ -3937,7 +3941,8 @@
       "logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2448.png",
       "conference": "CAA",
       "hrefNeedles": [
-        "north-carolina-at-aggies"
+        "north-carolina-at-aggies",
+        "north-carolina-a-and-t-aggies"
       ],
       "sports": [
         "football",
@@ -4608,7 +4613,8 @@
       "logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2504.png",
       "conference": "SWAC",
       "hrefNeedles": [
-        "prairie-view-am-panthers"
+        "prairie-view-am-panthers",
+        "prairie-view-a-and-m-panthers"
       ],
       "sports": [
         "football",
@@ -5819,7 +5825,8 @@
       "logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/245.png",
       "conference": "SEC",
       "hrefNeedles": [
-        "texas-am-aggies"
+        "texas-am-aggies",
+        "texas-a-and-m-aggies"
       ],
       "sports": [
         "football",
@@ -5839,7 +5846,8 @@
       "logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/357.png",
       "conference": "Southland",
       "hrefNeedles": [
-        "texas-am-corpus-christi-islanders"
+        "texas-am-corpus-christi-islanders",
+        "texas-a-and-m-corpus-christi-islanders"
       ],
       "sports": [
         "mens-basketball",
@@ -6175,7 +6183,8 @@
       "logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/41.png",
       "conference": "Big East",
       "hrefNeedles": [
-        "uconn-huskies"
+        "uconn-huskies",
+        "connecticut-huskies"
       ],
       "sports": [
         "football",
@@ -7031,7 +7040,8 @@
       "logo": "https://a.espncdn.com/i/teamlogos/ncaa/500/2729.png",
       "conference": "CAA",
       "hrefNeedles": [
-        "william-mary-tribe"
+        "william-mary-tribe",
+        "william-and-mary-tribe"
       ],
       "sports": [
         "football",

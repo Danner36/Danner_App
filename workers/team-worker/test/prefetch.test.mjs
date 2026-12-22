@@ -262,6 +262,8 @@ test('prefetch: a failed run is retried every 10 minutes, at most 4 times, insid
   w.dispatches.length = 0;
   // The phone's run failed.
   await w.signed('/run-status', { code: 'no_video', eventId: '401', runId: 1, team: 'nfl-17' }, STATUS_KEY);
+  // Clear of the phone run's cooldown.
+  w.clock.now += 4 * MINUTE;
 
   const codes = [];
   for (let tick = 0; tick < 12; tick += 1) {
@@ -319,6 +321,49 @@ test('prefetch: prefetch runs share the gates under their own rate-limit key', a
   const summary = await w.app.scheduled(w.env);
   assert.deepEqual(summary.dispatched, [{ attempt: 1, code: 'rate_limited', eventId: '401', team: 'nfl-17' }]);
   assert.equal(w.dispatches.length, 0);
+});
+
+test('prefetch: a run that could not start costs no attempt', async () => {
+  const w = prefetchWorld();
+  bindDurableObjects(w);
+  w.clock.now = START_MS - 30 * MINUTE;
+  await w.getVideo();
+  w.clock.now = START_MS;
+  w.fail('dispatch', 500);
+  const seen = [];
+  for (let tick = 0; tick < 11; tick += 1) {
+    if (tick === 4) {
+      w.failures.delete('dispatch');
+    }
+    for (const { attempt, code } of (await w.app.scheduled(w.env)).dispatched) {
+      seen.push([attempt, code]);
+      if (code === 'started') {
+        await w.signed('/run-status', { code: 'no_video', eventId: '401', runId: 100 + tick, team: 'nfl-17' }, STATUS_KEY);
+      }
+    }
+    w.clock.now += 5 * MINUTE;
+  }
+  assert.deepEqual(seen, [
+    [1, 'dispatch_failed'],
+    [1, 'dispatch_failed'],
+    [1, 'started'],
+    [2, 'started'],
+    [3, 'started'],
+    [4, 'started'],
+  ]);
+});
+
+test('prefetch: its runs leave the per-game cap to the people asking', async () => {
+  const w = prefetchWorld();
+  w.env.GAME_DISPATCH_MAX = 1;
+  w.clock.now = START_MS - 30 * MINUTE;
+  await w.getVideo();
+  w.clock.now = START_MS;
+  assert.equal((await w.app.scheduled(w.env)).dispatched[0].code, 'started');
+  await w.signed('/run-status', { code: 'no_video', eventId: '401', runId: 1, team: 'nfl-17' }, STATUS_KEY);
+  w.clock.now += 4 * MINUTE;
+  assert.equal((await w.getVideo()).status, 202);
+  assert.equal(w.dispatches.at(-1).client_payload.origin, 'phone');
 });
 
 test('prefetch: a schedule read failure is cached for 30 minutes', async () => {

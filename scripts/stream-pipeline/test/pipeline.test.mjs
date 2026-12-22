@@ -128,6 +128,30 @@ test('a source run gets the catalog needles, league hints and the opponent', asy
   });
 });
 
+test('a school run never publishes a lone link of another sport, even when the secret waives the opponent', async () => {
+  const secret = secretConfig(HOSTS.slice(0, 1), { matching: { leagues: { ncaa: { requireOpponent: false } } } });
+  await withWorkspace(async (workspace) => {
+    for (const [pathname, attempt] of [
+      ['/cfb/kansas-jayhawks-iowa-state-cyclones/1', 'link_not_found'],
+      ['/ncaa-men/kansas-jayhawks-iowa-state-cyclones/1', 'link_not_found'],
+      ['/ncaab/old-state-owls-iowa-state-cyclones/1', 'opponent_not_found'],
+      ['/ncaa-women/kansas-jayhawks-iowa-state-cyclones/1', undefined],
+    ]) {
+      const result = await run(workspace, {
+        extractListing: async (_baseUrl, options) => {
+          const selection = selectListingLink([{ href: `https://listing-one.test${pathname}`, score: 10 }], options);
+          return selection.link ? foundExtraction() : { failure: selection.failure, found: false };
+        },
+        fetcher: fakeFetch({ espn: () => new Response(JSON.stringify({ events: [espnEvent({ state: 'in' })] })) }),
+        now: new Date('2026-11-08T01:30:00Z'),
+        request: { eventId: '401800001', sport: 'womens-basketball', team: 'ncaa-66' },
+      });
+      assert.equal(result.outcome, attempt ? 'no_video' : 'dry_run', pathname);
+      assert.equal(result.listing.attempts[0].result, attempt ?? 'found', pathname);
+    }
+  }, secret);
+});
+
 test('per-source needles and the league opponent rule reach only that source', async () => {
   const secret = secretConfig(HOSTS, { matching: { leagues: { mlb: { requireOpponent: true } } } });
   secret.sources[1].matching = { teams: { 'mlb-5': { hrefNeedles: ['site-two-slug'], requireOpponent: false } } };

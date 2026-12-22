@@ -159,6 +159,7 @@ test('an ESPN game carries the team\'s sport and reads its state', () => {
   const live = gameFromEspnEvent(espnEvent({ state: 'in' }), espnTeam);
   assert.equal(live.abstractState, 'Live');
   assert.equal(live.sport, 'mens-basketball');
+  assert.equal(live.opponentId, 2305);
   assert.equal(live.officialDate, '2026-11-07');
   assert.equal(gameFromEspnEvent(espnEvent({ state: 'post' }), espnTeam).abstractState, 'Final');
   assert.equal(gameFromEspnEvent(espnEvent(), { espnId: '999', officialDateZone: NEW_YORK }), undefined);
