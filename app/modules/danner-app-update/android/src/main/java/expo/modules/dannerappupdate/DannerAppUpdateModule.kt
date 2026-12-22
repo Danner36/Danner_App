@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.util.Log
 import androidx.core.content.ContextCompat
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
@@ -26,6 +27,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 class DannerAppUpdateModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("DannerAppUpdate")
+
+    Events(INSTALL_FAILED_EVENT)
 
     OnActivityEntersForeground {
       activityInForeground = true
@@ -235,17 +238,25 @@ class DannerAppUpdateModule : Module() {
             }
             PackageInstaller.STATUS_SUCCESS -> {
               attempt.resolve("installed")
+              attempt.releaseReceiver()
             }
             PackageInstaller.STATUS_FAILURE_ABORTED -> {
               attempt.resolve("cancelled")
+              attempt.releaseReceiver()
             }
             else -> {
-              attempt.reject(
-                "ERR_INSTALL",
-                intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
-                  ?: INSTALL_FAILED_MESSAGE,
-                null,
+              Log.w(
+                TAG,
+                "Install status $status: ${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)}",
               )
+              val message = installFailureMessage(status)
+              if (attempt.isSettled) {
+                // The promise already answered `prompted` when the installer sheet opened.
+                attempt.releaseReceiver()
+                sendEvent(INSTALL_FAILED_EVENT, mapOf("message" to message))
+              } else {
+                attempt.reject("ERR_INSTALL", message, null)
+              }
             }
           }
         }
@@ -281,9 +292,17 @@ class DannerAppUpdateModule : Module() {
     try {
       val starter: Context = appContext.currentActivity ?: attempt.context
       starter.startActivity(confirmation.intent)
-      attempt.resolve("prompted")
+      attempt.resolvePrompted()
     } catch (error: Exception) {
       attempt.reject("ERR_INSTALL", INSTALL_FAILED_MESSAGE, error)
+    }
+  }
+
+  private fun installFailureMessage(status: Int): String {
+    return if (status == PackageInstaller.STATUS_FAILURE_STORAGE) {
+      "There is not enough free space to install the update."
+    } else {
+      INSTALL_FAILED_MESSAGE
     }
   }
 
@@ -328,9 +347,10 @@ class DannerAppUpdateModule : Module() {
   }
 
   /**
-   * One download-and-install run. Settles its promise exactly once, and every settle path
-   * unregisters the result receiver, deletes the downloaded file, and releases the
-   * process-wide install slot. Failures also abandon the installer session.
+   * One download-and-install run. Settles its promise exactly once, and every settle path deletes
+   * the downloaded file and releases the process-wide install slot. The result receiver goes with
+   * them, except after the installer sheet opens, when it stays until the final result. Failures
+   * also abandon the installer session.
    */
   private class InstallAttempt(val context: Context, private val promise: Promise) {
     private val settled = AtomicBoolean(false)
@@ -346,25 +366,36 @@ class DannerAppUpdateModule : Module() {
 
     fun resolve(status: String) {
       if (settle(abandonSession = false)) {
+        releaseReceiver()
         promise.resolve(status)
+      }
+    }
+
+    fun resolvePrompted() {
+      if (settle(abandonSession = false)) {
+        promise.resolve("prompted")
       }
     }
 
     fun reject(code: String, message: String?, cause: Throwable?) {
       if (settle(abandonSession = true)) {
+        releaseReceiver()
         promise.reject(code, message ?: INSTALL_FAILED_MESSAGE, cause)
+      }
+    }
+
+    fun releaseReceiver() {
+      val registered = receiver ?: return
+      receiver = null
+      try {
+        context.unregisterReceiver(registered)
+      } catch (_: Exception) {
       }
     }
 
     private fun settle(abandonSession: Boolean): Boolean {
       if (!settled.compareAndSet(false, true)) {
         return false
-      }
-      receiver?.let { registered ->
-        try {
-          context.unregisterReceiver(registered)
-        } catch (_: Exception) {
-        }
       }
       val openedSession = sessionId
       if (abandonSession && openedSession != null) {
@@ -384,6 +415,8 @@ class DannerAppUpdateModule : Module() {
   private class ChecksumException(message: String) : Exception(message)
 
   companion object {
+    private const val TAG = "DannerAppUpdate"
+    private const val INSTALL_FAILED_EVENT = "onInstallFailed"
     private const val APK_PREFIX = "Danner-Apps-update"
     private const val APK_SUFFIX = ".apk"
     private const val SESSION_APK_NAME = "Danner-Apps-update.apk"

@@ -23,12 +23,14 @@ import {
   YOUTUBE_MODULE,
   YOUTUBE_TV_MODULE,
 } from '../selection/ops.ts';
+import type { LoadedSelection } from '../selection/migrations.ts';
 import type { ModuleKey } from '../selection/types.ts';
 import type { SelectionChange } from '../selection/store';
 import type { Tile } from '../selection/types.ts';
 import {
   getActiveReleaseApkInstall,
   installReleaseApk,
+  onReleaseApkInstallFailed,
   type ReleaseApkInstallResult,
 } from '../modules/danner-app-update/src';
 import { getProvisioningExpirationTimestamp } from '../modules/danner-provisioning-profile/src';
@@ -58,6 +60,9 @@ import {
 const SAVE_FAILED_TITLE = 'Not saved';
 const SAVE_FAILED_MESSAGE = 'The change could not be saved on this phone. Try again.';
 const READ_ONLY_MESSAGE = 'Your teams could not be read. Close the app and open it again.';
+const UNREADABLE_MESSAGE =
+  'Some saved teams could not be read. Start over keeps the tiles shown here.';
+const START_OVER_MESSAGE = 'Teams missing from this screen must be added again from +.';
 
 export function HubScreen({
   applyChange,
@@ -66,6 +71,7 @@ export function HubScreen({
   onOpenTeam,
   onOpenTvLocation,
   onOpenYouTube,
+  onStartOver,
   onTileRemoved,
   readOnly,
   retryLoad,
@@ -79,14 +85,16 @@ export function HubScreen({
   onOpenTeam: (key: TeamKey) => void;
   onOpenTvLocation: () => void;
   onOpenYouTube: () => void;
+  onStartOver: () => Promise<boolean>;
   onTileRemoved: (key: TeamKey) => void;
   readOnly: boolean;
-  retryLoad: () => Promise<boolean>;
+  retryLoad: () => Promise<LoadedSelection>;
   showTvTile: boolean;
   showYouTubeTile: boolean;
   tiles: readonly Tile[];
 }) {
   const [size, setSize] = useState<{ height: number; width: number } | undefined>();
+  const [warningHeight, setWarningHeight] = useState(0);
   const insets = useSafeAreaInsets();
   const [sheetTile, setSheetTile] = useState<Tile | undefined>();
   // The update prompt stays away while the actions sheet or a confirmation is open.
@@ -151,19 +159,23 @@ export function HubScreen({
   // state, so an install finishing never starts another check by itself.
   useEffect(() => {
     let hubMounted = true;
-    let promptVisible = false;
-    let messageVisible = false;
+    // Shows the update prompt or message that is still waiting for an answer.
+    let openAlert: (() => void) | undefined;
     let checkInFlight = false;
 
     function updateBlocked(): boolean {
       return (
         !hubMounted ||
         overlayOpen.current ||
-        promptVisible ||
-        messageVisible ||
+        openAlert !== undefined ||
         checkInFlight ||
         getActiveReleaseApkInstall() !== undefined
       );
+    }
+
+    function showUpdateAlert(show: () => void) {
+      openAlert = show;
+      show();
     }
 
     function signingWarningVisible(): boolean {
@@ -174,22 +186,23 @@ export function HubScreen({
     }
 
     function showUpdateMessage(message: string, checkAgain: boolean) {
-      messageVisible = true;
-      Alert.alert(
-        APP_UPDATE_PROMPT_TITLE,
-        message,
-        [
-          {
-            text: 'OK',
-            onPress: () => {
-              messageVisible = false;
-              if (checkAgain) {
-                void offerAppUpdate();
-              }
+      showUpdateAlert(() =>
+        Alert.alert(
+          APP_UPDATE_PROMPT_TITLE,
+          message,
+          [
+            {
+              text: 'OK',
+              onPress: () => {
+                openAlert = undefined;
+                if (checkAgain) {
+                  void offerAppUpdate();
+                }
+              },
             },
-          },
-        ],
-        { cancelable: false },
+          ],
+          { cancelable: false },
+        ),
       );
     }
 
@@ -261,28 +274,29 @@ export function HubScreen({
       }
 
       const offered = manifest;
-      promptVisible = true;
-      Alert.alert(
-        APP_UPDATE_PROMPT_TITLE,
-        Platform.OS === 'ios' ? APP_UPDATE_PROMPT_IOS : APP_UPDATE_PROMPT_ANDROID,
-        [
-          {
-            text: 'No',
-            style: 'cancel',
-            onPress: () => {
-              promptVisible = false;
-              dismissAppUpdatePrompt();
+      showUpdateAlert(() =>
+        Alert.alert(
+          APP_UPDATE_PROMPT_TITLE,
+          Platform.OS === 'ios' ? APP_UPDATE_PROMPT_IOS : APP_UPDATE_PROMPT_ANDROID,
+          [
+            {
+              text: 'No',
+              style: 'cancel',
+              onPress: () => {
+                openAlert = undefined;
+                dismissAppUpdatePrompt();
+              },
             },
-          },
-          {
-            text: 'Yes',
-            onPress: () => {
-              promptVisible = false;
-              void applyAppUpdate(offered);
+            {
+              text: 'Yes',
+              onPress: () => {
+                openAlert = undefined;
+                void applyAppUpdate(offered);
+              },
             },
-          },
-        ],
-        { cancelable: false },
+          ],
+          { cancelable: false },
+        ),
       );
     }
 
@@ -292,17 +306,28 @@ export function HubScreen({
     } else {
       void offerAppUpdate();
     }
+    const installFailedSubscription = onReleaseApkInstallFailed((message) =>
+      showUpdateMessage(message, false),
+    );
     const appStateSubscription = AppState.addEventListener(
       'change',
       (nextState) => {
-        if (nextState === 'active') {
-          void offerAppUpdate();
+        if (nextState !== 'active') {
+          return;
         }
+        if (openAlert && Platform.OS === 'android') {
+          // Android drops an alert raised while the app was not in front, and raising one
+          // closes the one already showing, so an unanswered alert is raised again here.
+          openAlert();
+          return;
+        }
+        void offerAppUpdate();
       },
     );
 
     return () => {
       hubMounted = false;
+      installFailedSubscription.remove();
       appStateSubscription.remove();
     };
   }, []);
@@ -405,19 +430,53 @@ export function HubScreen({
     setSheetTile(undefined);
   }, [setOverlayOpen]);
 
+  const confirmStartOver = useCallback(() => {
+    Alert.alert('Start over?', START_OVER_MESSAGE, [
+      {
+        onPress: () => setOverlayOpen(false),
+        style: 'cancel',
+        text: 'Cancel',
+      },
+      {
+        onPress: () => {
+          setOverlayOpen(false);
+          void onStartOver().then((saved) => {
+            if (saved) {
+              onOpenPicker();
+            } else {
+              Alert.alert(SAVE_FAILED_TITLE, SAVE_FAILED_MESSAGE);
+            }
+          });
+        },
+        style: 'destructive',
+        text: 'Start over',
+      },
+    ]);
+  }, [onOpenPicker, onStartOver, setOverlayOpen]);
+
   const openPlus = useCallback(() => {
     if (!readOnly) {
       onOpenPicker();
       return;
     }
-    void retryLoad().then((stillReadOnly) => {
-      if (stillReadOnly) {
-        Alert.alert('Teams', READ_ONLY_MESSAGE);
-      } else {
+    void retryLoad().then((loaded) => {
+      if (!loaded.readOnly) {
         onOpenPicker();
+      } else if (loaded.unreadable) {
+        setOverlayOpen(true);
+        Alert.alert('Teams', UNREADABLE_MESSAGE, [
+          {
+            onPress: () => setOverlayOpen(false),
+            style: 'cancel',
+            text: 'Cancel',
+          },
+          { onPress: confirmStartOver, text: 'Start over' },
+        ]);
+      } else {
+        Alert.alert('Teams', READ_ONLY_MESSAGE);
       }
     });
-  }, [onOpenPicker, readOnly, retryLoad]);
+  }, [confirmStartOver, onOpenPicker, readOnly, retryLoad, setOverlayOpen]);
 
   const actionsFor = (tile: Tile, index: number): SheetAction[] =>
     tileActionsFor({
@@ -436,6 +495,7 @@ export function HubScreen({
         insetLeft: insets.left,
         insetRight: insets.right,
         topBusy: busy,
+        warningHeight: busy ? warningHeight : 0,
         width: size.width,
       })
     : undefined;
@@ -567,14 +627,21 @@ export function HubScreen({
       {layout && (provisioningWarning || updateDownloading) ? (
         <View
           accessibilityRole={provisioningWarning ? 'alert' : undefined}
+          onLayout={(event) => setWarningHeight(event.nativeEvent.layout.height)}
           style={[styles.menuExpiryWarning, layout.warning]}
         >
           {provisioningWarning ? (
             <>
-              <Text style={styles.menuExpiryWarningTitle}>
+              <Text
+                maxFontSizeMultiplier={WARNING_MAX_TEXT_SCALE}
+                style={styles.menuExpiryWarningTitle}
+              >
                 {provisioningWarning.title}
               </Text>
-              <Text style={styles.menuExpiryWarningInstruction}>
+              <Text
+                maxFontSizeMultiplier={WARNING_MAX_TEXT_SCALE}
+                style={styles.menuExpiryWarningInstruction}
+              >
                 {provisioningWarning.instruction}
               </Text>
             </>
@@ -636,6 +703,7 @@ export function HubScreen({
 }
 
 const LOGO_RADIUS_RATIO = 34 / 210;
+const WARNING_MAX_TEXT_SCALE = 2;
 
 function YouTubeTileContent({ size }: { size: number }) {
   const mark = size * 0.22;

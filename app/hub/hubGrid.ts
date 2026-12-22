@@ -13,6 +13,7 @@ const TOP_RESERVE = 16;
 const TOP_RESERVE_BUSY = 112;
 const LOGO_GAP = 24;
 const WARNING_ABOVE_LOGO = 53;
+const WARNING_MARGIN = 8;
 
 export type HubLayoutInput = {
   cells: number;
@@ -21,6 +22,8 @@ export type HubLayoutInput = {
   insetRight?: number;
   // The signing warning or the update spinner is showing.
   topBusy?: boolean;
+  // Its measured height, which grows with the phone's text size.
+  warningHeight?: number;
   width: number;
 };
 
@@ -103,19 +106,27 @@ function scrollLayout(
   };
 }
 
-function landscapeLayout(input: HubLayoutInput, cells: number, reserve: number): HubLayout {
+function landscapeLayout(
+  input: HubLayoutInput,
+  cells: number,
+  reserve: number,
+  aboveLogo: number,
+): HubLayout {
   const insetLeft = input.insetLeft ?? 0;
   const width = input.width - insetLeft - (input.insetRight ?? 0);
   const { height } = input;
   const paneWidth = width * LANDSCAPE_LOGO_PANE;
   const areaLeft = insetLeft + paneWidth;
   const areaWidth = width - paneWidth;
-  const logoSize = Math.max(0, Math.min(LOGO_SIZE, paneWidth - 2 * SIDE_MARGIN, height - 2 * SIDE_MARGIN));
+  const logoSize = Math.max(
+    0,
+    Math.min(LOGO_SIZE, paneWidth - 2 * SIDE_MARGIN, height - reserve - SIDE_MARGIN),
+  );
   const logoTop = Math.max(reserve, (height - logoSize) / 2);
   const logo = { left: insetLeft + (paneWidth - logoSize) / 2, size: logoSize, top: logoTop };
   const warning = {
     left: insetLeft + SIDE_MARGIN,
-    top: Math.max(8, logoTop - WARNING_ABOVE_LOGO),
+    top: Math.max(WARNING_MARGIN, logoTop - aboveLogo),
     width: Math.max(0, paneWidth - 2 * SIDE_MARGIN),
   };
   const regionHeight = height - 2 * SIDE_MARGIN;
@@ -150,12 +161,17 @@ function landscapeLayout(input: HubLayoutInput, cells: number, reserve: number):
   };
 }
 
-function portraitLayout(input: HubLayoutInput, cells: number, reserve: number): HubLayout {
+function portraitLayout(
+  input: HubLayoutInput,
+  cells: number,
+  reserve: number,
+  aboveLogo: number,
+): HubLayout {
   const { height, width } = input;
   const logoTop = Math.max(reserve, height / 3 - LOGO_SIZE / 2);
   const warning = {
     left: 24,
-    top: Math.max(8, logoTop - WARNING_ABOVE_LOGO),
+    top: Math.max(WARNING_MARGIN, logoTop - aboveLogo),
     width: Math.max(0, width - 48),
   };
   const cols = naturalColumns(cells);
@@ -201,10 +217,13 @@ function portraitLayout(input: HubLayoutInput, cells: number, reserve: number): 
 
 export function hubLayout(input: HubLayoutInput): HubLayout {
   const cells = Math.max(1, input.cells);
-  const reserve = input.topBusy ? TOP_RESERVE_BUSY : TOP_RESERVE;
+  const aboveLogo = Math.max(WARNING_ABOVE_LOGO, (input.warningHeight ?? 0) + WARNING_MARGIN);
+  const reserve = input.topBusy
+    ? Math.max(TOP_RESERVE_BUSY, WARNING_MARGIN + aboveLogo)
+    : TOP_RESERVE;
   return input.width >= LANDSCAPE_RATIO * input.height
-    ? landscapeLayout(input, cells, reserve)
-    : portraitLayout(input, cells, reserve);
+    ? landscapeLayout(input, cells, reserve, aboveLogo)
+    : portraitLayout(input, cells, reserve, aboveLogo);
 }
 
 // One tile's position inside the grid block. Rows fill from the left, so columns stay put as tiles

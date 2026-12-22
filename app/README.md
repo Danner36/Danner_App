@@ -17,6 +17,7 @@ Shared Expo SDK 57 `Danner Apps` project for Android and iPhone.
 - `selection/` holds the tile types, the three presets, the tile operations, loading and migration, seeding, and the on-phone store.
 - `tvLocation/` is the four-step YouTube TV location flow and bundled map.
 - `youtube/` is the YouTube custom module: mobile YouTube in a WebView with ads and Shorts removed.
+- `webPage/` holds the rule for reopening a web page whose process the phone ended, shared by the player, TV Location, and YouTube.
 - `modules/` holds native Expo modules only, not product screens.
 - `assets/` holds the Danner and YouTube TV logos, splash art, and the generated offline map HTML. Team logos are not bundled; `logos/` downloads them from the ESPN URLs in the catalog.
 - `scripts/` rebuilds the offline map data.
@@ -65,6 +66,7 @@ Use `npm run ios` on macOS to create a native iPhone build. `npx expo export --p
 ## Build configuration
 
 - `app.json` contains shared Android and iOS native settings, including native video and cleartext-media transport support. `app.config.js` overlays the GitHub release tag onto version, versionCode, and buildNumber when `RELEASE_TAG` is set. The tag must be `vMAJOR.MINOR.PATCH` with digits only and minor and patch from 0 to 99 (`hub/releaseVersion.js`); any other value fails the build.
+- `android.allowBackup` is `false`, so the saved TV points and the Google session are not copied to Android cloud backup. The tradeoff is that a new or reset phone starts with an empty hub instead of restored tiles. In-place updates keep everything. Some manufacturers' phone-to-phone transfer copies app data regardless of this setting.
 - `modules/danner-app-update/` is an Android-only local Expo module that downloads a GitHub release APK, verifies SHA-256, and opens the system installer. It is absent from iPhone builds.
 - `modules/danner-provisioning-profile/` is an iOS-only local Expo module that reads `ExpirationDate` from the embedded signing profile. It is absent from Android builds.
 - `modules/danner-live-hls/` relays a sports web player's own HLS, DASH, or MP4 stream from a phone origin for Cast.

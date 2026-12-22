@@ -3,7 +3,7 @@ Phase: MVP
 
 # Validation
 
-Last updated: 2026-11-08
+Last updated: 2026-12-22
 
 | Check | Status | Evidence |
 |-------|--------|----------|
@@ -88,7 +88,9 @@ Last updated: 2026-11-08
 | YouTube module pull to refresh (Android) | Pass | 2026-12-05 same harness, three runs: a pull down at the top of home loaded the page again; a pull on a watch page and a pull part way up the scrolled home feed did not. One run missed the hardware-back return from an in-page watch to the results page; the other two passed it |
 | YouTube module landscape and Mixes (Android) | Pass | 2026-12-07 Pixel 7 API 34 emulator with rotation locked: on a watch page, turning the device sideways put the app in landscape and the video in fullscreen, turning it upright left fullscreen in portrait; fullscreen from the page turned the app to landscape, and Back left fullscreen and stayed on the watch page. The harness passed in two of three runs; the third missed the hardware-back return from an in-page watch, as on 2026-12-05. Mix removal is checked on parsed data only; a signed-in feed with My Mix is untested |
 | YouTube module signed in | Pending | Owner, physical Android phone and iPhone, signed in to Google: no preroll, mid-roll, or feed ad, no Shorts, and videos play |
-| YouTube module resume (known issue) | Open | 2026-12-01 owner, signed in on Android with `v2.0.15`, one example: a video the home feed showed as about half watched started from 0:00 when opened. The same day on the emulator, signed out, a watch page opened at `&t=120s` with the script on played from 2:00, so the start-at-a-time path works; a signed-in resume is untested. Revisit with more examples |
+| YouTube module resume | Review | Reported 2026-12-01 and 2026-12-22: a video the feed marks as partly watched started from 0:00. YouTube draws the red bar without giving the link a start time, and then starts the video at 0:00 with or without the page script. The page script now starts the video from its own saved position, or from the red bar. 2026-12-22 on the emulator, signed out, with the app built from this source and a red bar placed in the feed by the test: a bar at 24% started at 15:04, a video left at 25:09 came back at 25:09, and it also held after the page process was ended. The owner's signed-in feed is untested |
+| Web pages recover after the phone ends their process (Android) | Pass | 2026-12-22 Pixel 7 API 34 emulator: YouTube, the TV Location map, and the TV Location sign-in page each opened again by themselves on the page or point they had. Ending the process again within 30 seconds showed a message instead, with `Retry` on YouTube and TV Location. The game player has the same rule and is not tested on a device. Not tested on iPhone |
+| Sideways and small screens (Android) | Pass | 2026-12-22 emulator: sideways, the picker scrolls to `Custom modules`, the long-press sheet shows `Cancel`, and the map has its buttons beside it and on screen. At 360 by 640, upright and sideways, all three map buttons can be reached |
 | Device location isolation | Review | Source `app.json` requests Nearby Wi-Fi and Post Notifications, requests no Record Audio, and blocks fine and coarse location. The last `dumpsys package` check did not list fine or coarse location and predates v2. A denied notification does not block a send; `test:playback:android:shell-fix` asserts that and has no recorded v2 run |
 | YouTube TV verification page | Pass | Standalone WebView loaded Google sign-in from `https://tv.youtube.com/verify` and completed account two-step approval |
 | Location bridge readiness | Pass | Signed-in validation emitted the internal ready event with Tripoli selected; the interface intentionally does not display it |

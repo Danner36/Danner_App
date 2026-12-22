@@ -1,7 +1,13 @@
 import { requireOptionalNativeModule } from 'expo';
 import { Platform } from 'react-native';
 
+type Subscription = { remove: () => void };
+
 type DannerAppUpdateModule = {
+  addListener(
+    event: 'onInstallFailed',
+    listener: (failure: { message: string }) => void,
+  ): Subscription;
   getInstallTimes: () => Promise<InstallTimes>;
   installApk: (url: string, sha256: string) => Promise<string>;
 };
@@ -26,6 +32,19 @@ const nativeModule =
 // starting a second one.
 let activeInstall: Promise<ReleaseApkInstallResult> | undefined;
 
+// An install can fail after its system sheet opened, while no hub is mounted, so the message waits
+// here for the next listener.
+let waitingFailure: string | undefined;
+let failureListener: ((message: string) => void) | undefined;
+
+nativeModule?.addListener('onInstallFailed', ({ message }) => {
+  if (failureListener) {
+    failureListener(message);
+  } else {
+    waitingFailure = message;
+  }
+});
+
 export function isAppUpdateInstallAvailable(): boolean {
   return nativeModule != null && Platform.OS === 'android';
 }
@@ -33,6 +52,25 @@ export function isAppUpdateInstallAvailable(): boolean {
 // The package's install and update times. Undefined on iPhone, which has no equivalent.
 export async function getInstallTimes(): Promise<InstallTimes | undefined> {
   return nativeModule ? nativeModule.getInstallTimes() : undefined;
+}
+
+// Called when an install that already answered `prompted` fails.
+export function onReleaseApkInstallFailed(
+  listener: (message: string) => void,
+): Subscription {
+  failureListener = listener;
+  if (waitingFailure !== undefined) {
+    const message = waitingFailure;
+    waitingFailure = undefined;
+    listener(message);
+  }
+  return {
+    remove: () => {
+      if (failureListener === listener) {
+        failureListener = undefined;
+      }
+    },
+  };
 }
 
 export function getActiveReleaseApkInstall():

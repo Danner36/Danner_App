@@ -131,6 +131,32 @@ assert.equal(hubCellPosition(family, 3).left, 0, 'row 2 starts at the left colum
 assert.equal(hubLayout({ cells: 5, height: 840, topBusy: true, width: 412 }).logo.top, 175);
 assert.equal(hubLayout({ cells: 5, height: 500, topBusy: true, width: 412 }).logo.top, 112);
 
+// A warning made taller by the phone's text size stays on screen and above the logo.
+for (const size of SIZES) {
+  const usual = hubLayout({ cells: 5, height: size.height, topBusy: true, width: size.width });
+  for (const warningHeight of [38, 80, 140]) {
+    const label = `${size.name} warning=${warningHeight}`;
+    const layout = hubLayout({
+      cells: 5,
+      height: size.height,
+      topBusy: true,
+      warningHeight,
+      width: size.width,
+    });
+    assert.ok(layout.warning.top >= 8 - EPSILON, `${label}: the warning is on screen`);
+    assert.ok(
+      layout.warning.top + warningHeight <= layout.logo.top - 8 + EPSILON,
+      `${label}: the warning clears the logo`,
+    );
+    assert.ok(layout.logo.top + layout.logo.size <= size.height + EPSILON, `${label}: the logo fits`);
+    checkInside(layout, size, label);
+    checkLogoClear(layout, label);
+    if (warningHeight === 38) {
+      assert.deepEqual(layout, usual, `${label}: the usual size changes nothing`);
+    }
+  }
+}
+
 // Landscape insets come off the width.
 const notch = hubLayout({ cells: 5, height: 380, insetLeft: 44, insetRight: 44, width: 868 });
 assert.ok(notch.logo.left >= 44, 'the logo clears the left inset');

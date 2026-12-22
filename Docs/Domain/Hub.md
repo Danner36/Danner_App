@@ -49,6 +49,7 @@ A pro team always has its own tile. Sports from one school share one tile: addin
 | Key | Value |
 |---|---|
 | `danner.selection.v1` | `{schema: 1, tiles, modules, updatedAt}`. Removing every tile stores `tiles: []`, so an absent key means never initialized |
+| `danner.selection.unreadable.v1` | The unreadable `danner.selection.v1` value that `Start over` replaced |
 | `danner.seed.v1` | `{decision, signal, at, appVersion}`, written once |
 | `danner.install.v1` | A `v1.x` install marker. Read at seeding and never written by this app |
 | `danner.sources.<TeamKey>.v1` | Last valid streams document |
@@ -79,5 +80,7 @@ Seeding writes `danner.selection.v1`, then `danner.seed.v1`, and only after both
 ## Read-only sessions
 
 If storage throws or does not answer within 3 s, the selection cannot be read, one of its tiles cannot be read, or its schema is newer than this build, the session is read-only. The hub shows YouTube TV, `+`, and any tiles it could read, nothing is seeded or written, and the stored key is left as it is. The next time the app comes to the foreground, or `+` is pressed, the load runs again.
+
+When the stored value itself cannot be read, `+` offers `Start over`. After a confirmation it copies that value to `danner.selection.unreadable.v1`, saves the tiles on screen in its place, and allows saving again. A storage failure or a newer schema never offers it.
 
 An older schema is migrated through `app/selection/migrations.ts`, validated, and written back. A later key version is written first and the old key removed only after that write succeeds.
