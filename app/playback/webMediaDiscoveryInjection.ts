@@ -43,6 +43,8 @@ export type DiscoveredMediaSource = 'player' | 'network';
 
 export type DiscoveredMedia = {
   contentType: string;
+  /** The page load that reported it; a reload of the same page is another one. */
+  page?: string;
   source?: DiscoveredMediaSource;
   url: string;
 };
@@ -50,13 +52,14 @@ export type DiscoveredMedia = {
 /**
  * Keeps the URL the player itself named. Network-only playlist variants and audio
  * renditions that appear after that are ignored. A later player HLS or DASH URL
- * replaces a player MP4.
+ * replaces a player MP4. A new page load replaces everything, because the URLs an earlier
+ * load named can expire.
  */
 export function preferDiscoveredMedia(
   current: DiscoveredMedia | undefined,
   next: DiscoveredMedia,
 ): DiscoveredMedia {
-  if (!current) {
+  if (!current || next.page !== current.page) {
     return next;
   }
   if (next.source === 'player' && current.source !== 'player') {
@@ -117,6 +120,7 @@ export function webMediaDiscoveryInjection(nonce: string): string {
   var DASH = '${DASH_CONTENT_TYPE}';
   var MP4 = '${MP4_CONTENT_TYPE}';
   var nonce = ${JSON.stringify(nonce)};
+  var page = Math.random().toString(36).slice(2);
   var reported = {};
   var playerType = '';
   var networkLocked = false;
@@ -194,6 +198,7 @@ export function webMediaDiscoveryInjection(nonce: string): string {
           JSON.stringify({
             contentType: contentType,
             nonce: nonce,
+            page: page,
             source: fromPlayer ? 'player' : 'network',
             type: 'media-url',
             url: url,
@@ -420,7 +425,12 @@ export function parseDiscoveredMediaMessage(
   if (!contentType) {
     return undefined;
   }
-  return { contentType, source: message.source, url: message.url };
+  return {
+    contentType,
+    ...(typeof message.page === 'string' ? { page: message.page } : {}),
+    source: message.source,
+    url: message.url,
+  };
 }
 
 /** Asks the isolated page to pause or resume the on-screen player. */

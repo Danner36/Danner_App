@@ -28,10 +28,14 @@ in 8108–8127, so a Cast receiver can play a stream the provider serves only to
 - Android answers a plain live HLS stream from its own playlist (`LiveFeed`, `LiveWindow`)
   instead of forwarding the provider's. It polls one variant host, numbers segments itself so
   the playlist never moves backwards, lists up to 8 segments, and lists a segment only once it
-  can be fetched. A segment still missing after 10 seconds is skipped with a discontinuity.
-  The provider lists about 12 seconds, stalls, disagrees between hosts, and names segments that
-  still answer 404. Encrypted, fMP4, ended, and separate-audio playlists are forwarded as
-  before. iPhone still forwards the provider's playlist. `LiveWindowTest` covers the rules:
+  can be fetched. A segment that still fails 10 seconds after it was named is skipped with a
+  discontinuity; the ones behind it wait for their own download, however slow it is. The
+  provider lists about 12 seconds, stalls, disagrees between hosts, and names segments that
+  still answer 404. A stream that starts with an encrypted, fMP4, ended, or separate-audio
+  playlist is forwarded as the provider writes it. Once the relay has listed a segment, a
+  playlist like that, or an empty one at any time, is a failed read and the source is walked
+  again. An end marker reaches the TV only after 20 seconds in which the provider kept
+  repeating it and listed nothing new. iPhone forwards the provider's playlist. `LiveWindowTest` covers the rules:
   `./gradlew :danner-live-hls:testDebugUnitTest` in `app/android`.
 - DASH: `/<token>/live.mpd` re-fetches the manifest on each read, removes `<Location>`, and
   points every `BaseURL` and absolute segment template at a signed relay directory,
@@ -45,6 +49,11 @@ in 8108–8127, so a Cast receiver can play a stream the provider serves only to
 - Playlist and manifest bodies are capped at 4 MiB. A body that is not `#EXTM3U` or `<MPD`
   fails as 502; a dropped stream answers 200 with an error page, which would otherwise be
   rewritten into bogus segment lines.
+- `getProxyStatus` reports `running: false` once the phone no longer has the address the relay
+  opened on, for example on another Wi-Fi network, and the TV control then starts a new relay.
+  On Android the listener also stops when accepting keeps failing for about 5 seconds.
+- A client that has not finished its request after 10 seconds, or stops reading for a minute,
+  is disconnected.
 - Every response carries permissive CORS, including the private-network preflight answer.
 - Android keeps the last few live-edge segments, plus any init map, in a short memory cache and
   starts fetching them when the playlist is built. The receiver and that prefetch share one

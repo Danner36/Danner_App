@@ -89,7 +89,7 @@ internal class HlsProxyServer private constructor(
   private fun launch() {
     acceptThread.start()
     watchdog.scheduleWithFixedDelay(
-      { sweepStalledWrites() },
+      { sweepStalledClients() },
       WATCHDOG_PERIOD_MS,
       WATCHDOG_PERIOD_MS,
       TimeUnit.MILLISECONDS,
@@ -112,16 +112,27 @@ internal class HlsProxyServer private constructor(
     Log.i(RELAY_TAG, "relay stopped on $origin")
   }
 
+  /**
+   * Ends when accepting keeps failing, which is what a listener does after the phone loses its
+   * address. [isAccepting] is false from then on, so the next start binds a new listener.
+   */
   private fun acceptLoop() {
+    var failures = 0
     while (running.get()) {
       val client = try {
         listener.accept()
-      } catch (_: IOException) {
+      } catch (error: IOException) {
+        failures += 1
+        if (failures >= MAX_ACCEPT_FAILURES) {
+          Log.w(RELAY_TAG, "relay stopped accepting: ${error.message}")
+          return
+        }
         if (!running.get() || listener.isClosed || !pauseAfterAcceptFailure()) {
           return
         }
         continue
       }
+      failures = 0
       val connection = ClientConnection(client)
       connections.add(connection)
       // stop() closes every tracked socket after clearing `running`, so a socket accepted
@@ -147,7 +158,7 @@ internal class HlsProxyServer private constructor(
 
   private fun pauseAfterAcceptFailure(): Boolean {
     return try {
-      Thread.sleep(50)
+      Thread.sleep(ACCEPT_RETRY_MS)
       true
     } catch (_: InterruptedException) {
       false
@@ -169,6 +180,7 @@ internal class HlsProxyServer private constructor(
     val socket = connection.socket
     try {
       val request = readRequest(BufferedInputStream(socket.getInputStream())) ?: return
+      connection.requestStartedAt = 0L
       route(request, WatchedOutputStream(socket.getOutputStream(), connection))
     } catch (_: IOException) {
     } catch (error: Throwable) {
@@ -183,15 +195,20 @@ internal class HlsProxyServer private constructor(
 
   /**
    * A dead receiver stops reading and would pin its worker in a blocking write until TCP
-   * gives up. Closing the socket ends that write.
+   * gives up, and a client that sends its request a byte at a time never reaches the read
+   * timeout. Closing the socket ends either one.
    */
-  private fun sweepStalledWrites() {
+  private fun sweepStalledClients() {
     try {
       val now = SystemClock.elapsedRealtime()
       for (connection in connections) {
-        val started = connection.writeStartedAt
-        if (started != 0L && now - started > WRITE_STALL_MS) {
+        val writing = connection.writeStartedAt
+        val requesting = connection.requestStartedAt
+        if (writing != 0L && now - writing > WRITE_STALL_MS) {
           Log.w(RELAY_TAG, "closing a client that stopped reading")
+          closeQuietly(connection.socket)
+        } else if (requesting != 0L && now - requesting > REQUEST_READ_TIMEOUT_MS) {
+          Log.w(RELAY_TAG, "closing a client that did not finish its request")
           closeQuietly(connection.socket)
         }
       }
@@ -660,6 +677,8 @@ internal class HlsProxyServer private constructor(
     private const val PREFETCH_QUEUE = 16
     private const val IDLE_THREAD_SECONDS = 30L
     private const val BACKLOG = 32
+    private const val ACCEPT_RETRY_MS = 50L
+    private const val MAX_ACCEPT_FAILURES = 100
     private const val REQUEST_READ_TIMEOUT_MS = 10_000
     private const val MAX_REQUEST_BYTES = 8_192
     private const val WATCHDOG_PERIOD_MS = 5_000L
@@ -780,8 +799,14 @@ private class HttpRequest(
   val headers: Map<String, String>,
 )
 
-/** One accepted client. [writeStartedAt] is nonzero while a write to it is blocked. */
+/**
+ * One accepted client. [requestStartedAt] is nonzero until its request has been read, and
+ * [writeStartedAt] while a write to it is blocked.
+ */
 private class ClientConnection(val socket: Socket) {
+  @Volatile
+  var requestStartedAt: Long = SystemClock.elapsedRealtime()
+
   @Volatile
   var writeStartedAt: Long = 0L
 }

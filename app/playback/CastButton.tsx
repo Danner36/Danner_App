@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { StyleSheet } from 'react-native';
 import {
   CastButton as NativeCastButton,
+  CastContext,
   MediaHlsSegmentFormat,
   MediaHlsVideoSegmentFormat,
   MediaStreamType,
@@ -71,7 +72,7 @@ export function CastButton({
    */
   hlsSegmentFormat?: 'ts' | 'fmp4';
   onFailed?: (message: string) => void;
-  /** True while the receiver has the stream, false once that session goes idle. */
+  /** True while the receiver has the stream, false once that session goes idle or ends. */
   onReceiverActive?: (active: boolean) => void;
   /** Every receiver player state, lowercased, as the receiver reports it. */
   onReceiverState?: (state: string) => void;
@@ -138,6 +139,16 @@ export function CastButton({
       statusSub.remove();
     };
   }, [client, visible]);
+
+  // A session that ends takes its media status with it and never reports idle.
+  useEffect(() => {
+    const subscription = CastContext.getSessionManager().onSessionEnded(() => {
+      onReceiverActiveRef.current?.(false);
+    });
+    return () => {
+      subscription.remove();
+    };
+  }, []);
 
   useEffect(() => {
     if (!visible || !client || !playbackUrl) {

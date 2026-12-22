@@ -123,7 +123,10 @@ internal object HlsProxyRuntime {
     synchronized(lock) {
       val listener = server
       val current = session
-      val running = listener != null && listener.isAccepting && current != null && service != null
+      // A listener stays bound to the address it opened on, and no TV can reach it there once
+      // the phone has a different one.
+      val running = listener != null && listener.isAccepting && current != null && service != null &&
+        LanAddresses.holds(listener.address)
       val result = mutableMapOf<String, Any>("running" to running)
       if (listener != null && current != null) {
         result["origin"] = listener.origin

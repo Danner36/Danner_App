@@ -24,6 +24,7 @@ import {
   setPictureInPictureArmed,
 } from '../modules/danner-picture-in-picture/src';
 import type { PlayableStream } from '../streams/sources.ts';
+import { reopensByItself } from '../webPage/recovery.ts';
 import {
   CastButton,
   castContentTypeForUrl,
@@ -73,16 +74,36 @@ function isAllowedPlayerNavigation(
   }
 }
 
-function DirectStreamPlayer({ stream }: { stream: PlayableStream }) {
+function DirectStreamPlayer({
+  holdPlayback,
+  playsInSmallWindow,
+  stream,
+}: {
+  holdPlayback: boolean;
+  playsInSmallWindow: boolean;
+  stream: PlayableStream;
+}) {
   const player = useVideoPlayer(
     {
       uri: stream.playbackUrl,
       useCaching: false,
     },
     (videoPlayer) => {
+      // expo-video counts the small window as the background and pauses there otherwise.
+      videoPlayer.staysActiveInBackground = playsInSmallWindow;
       videoPlayer.play();
     },
   );
+  const held = useRef(false);
+  useEffect(() => {
+    if (holdPlayback) {
+      held.current = true;
+      player.pause();
+    } else if (held.current) {
+      held.current = false;
+      player.play();
+    }
+  }, [holdPlayback, player]);
 
   return (
     <VideoView
@@ -145,6 +166,7 @@ function IsolatedWebStreamPlayer({
   pictureInPictureRef.current = pictureInPicture === true;
   const [promotedPopupUrl, setPromotedPopupUrl] = useState<string>();
   const [playerKey, setPlayerKey] = useState(0);
+  const reopenedAt = useRef<number | undefined>(undefined);
   const isYoutube = stream.kind === 'youtube';
   const isWeb = stream.kind === 'web';
   const allowInsecureHttp = stream.allowInsecureHttp === true;
@@ -172,6 +194,15 @@ function IsolatedWebStreamPlayer({
     webViewRef.current?.stopLoading();
     setPromotedPopupUrl(undefined);
     setPlayerKey((current) => current + 1);
+  };
+  // The system can end the page's process, mostly to free memory, and the WebView stays blank
+  // until it is mounted again.
+  const reloadLostPage = () => {
+    const now = Date.now();
+    if (reopensByItself(reopenedAt.current, now)) {
+      reopenedAt.current = now;
+      setPlayerKey((current) => current + 1);
+    }
   };
   // Each document gets its own nonce, so only the injection this player installed can
   // report media.
@@ -247,6 +278,7 @@ function IsolatedWebStreamPlayer({
       javaScriptCanOpenWindowsAutomatically={false}
       mediaPlaybackRequiresUserAction={false}
       mixedContentMode={allowInsecureHttp ? 'always' : 'never'}
+      onContentProcessDidTerminate={reloadLostPage}
       onFileDownload={() => {}}
       onLoadStart={(event) => returnToApprovedSource(event.nativeEvent.url)}
       onNavigationStateChange={(state) => returnToApprovedSource(state.url)}
@@ -256,6 +288,7 @@ function IsolatedWebStreamPlayer({
           setPromotedPopupUrl(targetUrl);
         }
       }}
+      onRenderProcessGone={reloadLostPage}
       onShouldStartLoadWithRequest={(request) =>
         allowNavigation(request.url)
       }
@@ -333,6 +366,8 @@ export const StreamPlayer = memo(function StreamPlayer({
   const [popOutInBar, setPopOutInBar] = useState(false);
   const closeRef = useRef(closePlayer);
   closeRef.current = closePlayer;
+  const phoneHeldRef = useRef(phoneHeld);
+  phoneHeldRef.current = phoneHeld;
 
   // On Android the player is drawn in the app's own window rather than a modal, because
   // picture-in-picture shows only that window. Current Android ignores the WebView's own request
@@ -343,17 +378,20 @@ export const StreamPlayer = memo(function StreamPlayer({
       return;
     }
     NavigationBar.setHidden(true);
-    setPictureInPictureArmed(true);
     setInPictureInPicture(pictureInPictureActive());
     const changed = onPictureInPictureChanged(setInPictureInPicture);
-    const closed = onPictureInPictureClosed(() => closeRef.current());
+    const closed = onPictureInPictureClosed(() => {
+      // Closing the player stops the relay, and the TV with it.
+      if (!phoneHeldRef.current) {
+        closeRef.current();
+      }
+    });
     const back = BackHandler.addEventListener('hardwareBackPress', () => {
       closeRef.current();
       return true;
     });
     return () => {
       NavigationBar.setHidden(false);
-      setPictureInPictureArmed(false);
       setInPictureInPicture(false);
       changed.remove();
       closed.remove();
@@ -361,9 +399,23 @@ export const StreamPlayer = memo(function StreamPlayer({
     };
   }, [isAndroid, playerOpen]);
 
+  // While the TV has the game the phone's picture is paused, so leaving the app opens no
+  // small window for it.
+  const armed = isAndroid && playerOpen && !phoneHeld;
+  useEffect(() => {
+    if (!armed) {
+      return;
+    }
+    setPictureInPictureArmed(true);
+    return () => {
+      setPictureInPictureArmed(false);
+    };
+  }, [armed]);
+
   useEffect(() => {
     setMedia(undefined);
     setPhoneHeld(false);
+    setPopOutInBar(false);
     setTvError(undefined);
   }, [stream?.playbackUrl]);
 
@@ -374,69 +426,70 @@ export const StreamPlayer = memo(function StreamPlayer({
         isAndroid ? null : { paddingBottom: insets.bottom, paddingTop: insets.top },
       ]}
     >
-      {inPictureInPicture ? null : (
-        <>
-          <View style={styles.playerHeader}>
-            <Pressable
-              accessibilityLabel="Close video"
-              accessibilityRole="button"
-              hitSlop={12}
-              onPress={closePlayer}
-              style={({ pressed }) => [
-                styles.headerButton,
-                pressed && styles.pressed,
-              ]}
-            >
-              <Text style={styles.headerButtonText}>Close</Text>
-            </Pressable>
-            <Text numberOfLines={1} style={styles.playerTitle}>
-              {nickname} game
-            </Text>
-            {canPopOut && !popOutInBar ? (
-              <Pressable
-                accessibilityHint="Keeps the game playing in a small window over other apps"
-                accessibilityLabel="Pop out video"
-                accessibilityRole="button"
-                hitSlop={8}
-                onPress={() => void enterPictureInPicture()}
-                style={({ pressed }) => [styles.popOutButton, pressed && styles.pressed]}
-              >
-                <Text style={styles.headerButtonText}>Pop out</Text>
-              </Pressable>
-            ) : null}
-            {stream?.kind === 'direct' ? (
-              <CastButton
-                contentType={castContentTypeForUrl(stream.playbackUrl)}
-                onFailed={setTvError}
-                playbackUrl={stream.playbackUrl}
-                streamType={castStreamTypeForUrl(stream.playbackUrl)}
-                visible
-              />
-            ) : stream?.kind === 'web' ? (
-              <TvRouteButton
-                key={stream.playbackUrl}
-                media={media}
-                onFailed={setTvError}
-                onPhoneHeld={setPhoneHeld}
-                pageUrl={stream.playbackUrl}
-                visible
-              />
-            ) : (
-              <View style={styles.headerSpacer} />
-            )}
-          </View>
-          {tvError ? (
-            <Text accessibilityRole="alert" style={styles.tvErrorText}>
-              {tvError}
-            </Text>
-          ) : null}
-  
-        </>
-      )}
+      {/* Hidden rather than removed in the small window, so the TV control keeps its relay. */}
+      <View style={[styles.playerHeader, inPictureInPicture && styles.hidden]}>
+        <Pressable
+          accessibilityLabel="Close video"
+          accessibilityRole="button"
+          hitSlop={12}
+          onPress={closePlayer}
+          style={({ pressed }) => [
+            styles.headerButton,
+            pressed && styles.pressed,
+          ]}
+        >
+          <Text style={styles.headerButtonText}>Close</Text>
+        </Pressable>
+        <Text numberOfLines={1} style={styles.playerTitle}>
+          {nickname} game
+        </Text>
+        {canPopOut && !popOutInBar ? (
+          <Pressable
+            accessibilityHint="Keeps the game playing in a small window over other apps"
+            accessibilityLabel="Pop out video"
+            accessibilityRole="button"
+            hitSlop={8}
+            onPress={() => void enterPictureInPicture()}
+            style={({ pressed }) => [styles.popOutButton, pressed && styles.pressed]}
+          >
+            <Text style={styles.headerButtonText}>Pop out</Text>
+          </Pressable>
+        ) : null}
+        {stream?.kind === 'direct' ? (
+          <CastButton
+            contentType={castContentTypeForUrl(stream.playbackUrl)}
+            onFailed={setTvError}
+            onReceiverActive={setPhoneHeld}
+            playbackUrl={stream.playbackUrl}
+            streamType={castStreamTypeForUrl(stream.playbackUrl)}
+            visible
+          />
+        ) : stream?.kind === 'web' ? (
+          <TvRouteButton
+            key={stream.playbackUrl}
+            media={media}
+            onFailed={setTvError}
+            onPhoneHeld={setPhoneHeld}
+            pageUrl={stream.playbackUrl}
+            visible
+          />
+        ) : (
+          <View style={styles.headerSpacer} />
+        )}
+      </View>
+      {tvError && !inPictureInPicture ? (
+        <Text accessibilityRole="alert" style={styles.tvErrorText}>
+          {tvError}
+        </Text>
+      ) : null}
         {stream ? <PlayerKeepAwake /> : null}
         {stream ? (
           stream.kind === 'direct' ? (
-            <DirectStreamPlayer stream={stream} />
+            <DirectStreamPlayer
+              holdPlayback={phoneHeld}
+              playsInSmallWindow={canPopOut}
+              stream={stream}
+            />
           ) : (
             <IsolatedWebStreamPlayer
               accent={accent}
@@ -512,6 +565,9 @@ const styles = StyleSheet.create({
   },
   headerSpacer: {
     width: 72,
+  },
+  hidden: {
+    display: 'none',
   },
   loadingText: {
     color: '#45545E',

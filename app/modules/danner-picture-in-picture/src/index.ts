@@ -29,7 +29,7 @@ export function pictureInPictureSupported(): boolean {
   }
 }
 
-// Armed while a player is open, so leaving the app moves the game into the small window.
+// Armed while a game plays on this phone, so leaving the app moves it into the small window.
 export function setPictureInPictureArmed(armed: boolean): void {
   nativeModule?.setArmed(armed).catch(() => undefined);
 }
