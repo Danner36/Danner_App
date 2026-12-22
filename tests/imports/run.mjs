@@ -29,6 +29,7 @@ const PURE_MODULES = [
   ...tsFiles('selection').filter((file) => !file.endsWith('store.ts')),
   'streams/sources.ts',
   'tvLocation/destination.ts',
+  'webPage/recovery.ts',
 ];
 
 assert.ok(PURE_MODULES.length > 20, 'the pure module list is unexpectedly short');

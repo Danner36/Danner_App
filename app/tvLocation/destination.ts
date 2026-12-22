@@ -133,6 +133,12 @@ export function pickerControls(
   };
 }
 
+// A wide, short screen puts the map beside its buttons. The width floor keeps an upright phone
+// stacked while the keyboard shortens the window.
+export function mapBesideActions(width: number, height: number): boolean {
+  return width >= 560 && width > height;
+}
+
 export function showUseDefaultOnStepOne(
   current: Destination | undefined,
   defaultLocation: Destination | undefined,

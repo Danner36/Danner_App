@@ -1,13 +1,15 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Alert,
   BackHandler,
   FlatList,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { SUPPORTED_ADAPTER_KEYS } from '../leagues/registry.ts';
@@ -48,6 +50,8 @@ import {
 } from './catalogModel.ts';
 
 const TEAM_ROW_HEIGHT = 68;
+// A team name over its `On hub` line, at the phone's normal text size.
+const TEAM_ROW_TEXT_HEIGHT = 48;
 const SAVE_FAILED_MESSAGE = 'The team could not be saved on this phone. Try again.';
 const CUSTOM_MODULES: readonly { description: string; key: ModuleKey; label: string }[] = [
   {
@@ -277,6 +281,15 @@ export function TeamPickerScreen({
   );
 }
 
+// The rows of a step scroll, so the last one is reachable on a sideways or small phone.
+function StepBody({ children }: { children: ReactNode }) {
+  return (
+    <ScrollView contentContainerStyle={styles.scrollContent} style={styles.scroll}>
+      <View style={styles.body}>{children}</View>
+    </ScrollView>
+  );
+}
+
 function LeagueStep({
   checking,
   full,
@@ -293,7 +306,7 @@ function LeagueStep({
   rows: readonly PickerRow[];
 }) {
   return (
-    <View style={styles.body}>
+    <StepBody>
       <Text accessibilityRole="header" style={styles.title}>
         Add a team
       </Text>
@@ -349,7 +362,7 @@ function LeagueStep({
       >
         <Text style={styles.leagueText}>Custom modules</Text>
       </Pressable>
-    </View>
+    </StepBody>
   );
 }
 
@@ -361,7 +374,7 @@ function ModulesStep({
   selection: SelectionV1;
 }) {
   return (
-    <View style={styles.body}>
+    <StepBody>
       <Text accessibilityRole="header" style={styles.title}>
         Custom modules
       </Text>
@@ -388,7 +401,7 @@ function ModulesStep({
           </Pressable>
         );
       })}
-    </View>
+    </StepBody>
   );
 }
 
@@ -407,6 +420,8 @@ function TeamStep({
 }) {
   const [query, setQuery] = useState('');
   const matches = useMemo(() => searchTeams(teams, query), [query, teams]);
+  const { fontScale } = useWindowDimensions();
+  const rowHeight = Math.max(TEAM_ROW_HEIGHT, TEAM_ROW_TEXT_HEIGHT * fontScale + 8);
 
   return (
     <View style={styles.listBody}>
@@ -427,8 +442,8 @@ function TeamStep({
         data={matches}
         getItemLayout={(_, index) => ({
           index,
-          length: TEAM_ROW_HEIGHT,
-          offset: TEAM_ROW_HEIGHT * index,
+          length: rowHeight,
+          offset: rowHeight * index,
         })}
         keyboardShouldPersistTaps="handled"
         keyExtractor={(team) => team.key}
@@ -452,6 +467,7 @@ function TeamStep({
               }}
               style={({ pressed }) => [
                 styles.teamRow,
+                { height: rowHeight },
                 pressed && styles.pressed,
                 disabled && styles.disabled,
               ]}
@@ -511,7 +527,7 @@ function SportsStep({
   const saveDisabled = checked.length === 0 && !onHub;
 
   return (
-    <View style={styles.body}>
+    <StepBody>
       <Text accessibilityRole="header" style={styles.title}>
         {name}
       </Text>
@@ -547,7 +563,7 @@ function SportsStep({
       >
         <Text style={styles.primaryButtonText}>Save</Text>
       </Pressable>
-    </View>
+    </StepBody>
   );
 }
 
@@ -679,6 +695,13 @@ const styles = StyleSheet.create({
     backgroundColor: '#F7F7F2',
     flex: 1,
   },
+  scroll: {
+    flex: 1,
+  },
+  scrollContent: {
+    alignItems: 'center',
+    paddingBottom: 24,
+  },
   search: {
     backgroundColor: '#FFFFFF',
     borderColor: '#A9CEBB',
@@ -718,7 +741,6 @@ const styles = StyleSheet.create({
   teamRow: {
     borderBottomColor: '#E3E8E2',
     borderBottomWidth: 1,
-    height: TEAM_ROW_HEIGHT,
     justifyContent: 'center',
   },
   teamText: {

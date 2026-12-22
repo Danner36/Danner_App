@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
+import { teamGameFromEspnEvent } from '../../app/leagues/espn/game.ts';
+import { ESPN_ADAPTER_ROWS } from '../../app/leagues/espn/rows.ts';
 import { CYCLONES_TILE, GUARDIANS_TILE, PATRIOTS_TILE } from '../../app/selection/presets.ts';
 import { teamAccent, teamBoardLabel } from '../../app/team/theme.ts';
 import { streamsFromDocument, streamsPathForKey } from '../../app/streams/sources.ts';
@@ -23,6 +25,7 @@ import {
 } from '../../app/team/engine/streamMatch.ts';
 import {
   isVideoWindowOpen,
+  livePollIntervalMs,
   streamsPollWindowOpen,
 } from '../../app/team/engine/videoWindow.ts';
 
@@ -62,6 +65,29 @@ assert.deepEqual(
   ]),
   { losses: 0, ties: 0, wins: 1 },
 );
+
+// FCS playoff rounds count in the record from either list, as in ESPN's own 14-1 for this team. A
+// bowl does not.
+{
+  const { espnId, lists } = JSON.parse(
+    readFileSync(new URL('../fixtures/fcs-playoffs.json', import.meta.url), 'utf8'),
+  );
+  const row = ESPN_ADAPTER_ROWS.find((entry) => entry.key === 'ncaa/football');
+  const playoffs = Object.entries(lists).flatMap(([seasonType, events]) =>
+    events.map((event) => teamGameFromEspnEvent(event, row, { espnId }, Number(seasonType))),
+  );
+  assert.deepEqual(playoffs.map((entry) => [entry.seasonType, entry.abstractState]), [
+    [2, 'Final'],
+    [2, 'Final'],
+    [3, 'Final'],
+    [3, 'Preview'],
+  ]);
+  assert.deepEqual(regularSeasonRecord(playoffs), { losses: 0, ties: 0, wins: 3 });
+  assert.deepEqual(
+    regularSeasonRecord([{ ...playoffs[2], notes: 'Postseason Standard STD Pop-Tarts Bowl' }]),
+    { losses: 0, ties: 0, wins: 0 },
+  );
+}
 
 // Live game with a TBA time opens the video window for every adapter.
 assert.equal(
@@ -353,6 +379,20 @@ assert.equal(streamsPollWindowOpen([game({})], startMs + 241 * 60_000), false);
 assert.equal(streamsPollWindowOpen([game({ adapter: 'mlb' })], startMs + 181 * 60_000), false);
 assert.equal(streamsPollWindowOpen([game({ abstractState: 'Live', status: 'Q2' })], startMs - 300 * 60_000), true);
 assert.equal(streamsPollWindowOpen([game({ abstractState: 'Final', status: 'Final' })], startMs), false);
+
+// The live poll: five seconds while Live or past the start, slower while the start is unknown.
+assert.equal(livePollIntervalMs(game({}), startMs - 1), undefined);
+assert.equal(livePollIntervalMs(game({}), startMs), 5_000);
+assert.equal(livePollIntervalMs(game({ abstractState: 'Live', status: 'Q2' }), startMs - 1), 5_000);
+assert.equal(livePollIntervalMs(game({ timeValid: false }), startMs - 1), 30_000);
+assert.equal(
+  livePollIntervalMs(game({ abstractState: 'Live', status: 'Q2', timeValid: false }), startMs),
+  5_000,
+);
+for (const status of ['Final', 'Postponed']) {
+  assert.equal(livePollIntervalMs(game({ abstractState: 'Final', status, timeValid: false }), startMs), undefined);
+}
+assert.equal(livePollIntervalMs(game({ status: 'Postponed' }), startMs), undefined);
 
 // Identity and accent.
 assert.equal(teamAccent(GUARDIANS_TILE.key, GUARDIANS_TILE.team), '#E31937');

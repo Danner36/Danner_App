@@ -521,14 +521,18 @@ assert.equal(upgradePage.posted.length, 2);
 const upgradeMedia = upgradePage.posted.map((message) =>
   parseDiscoveredMediaMessage(message, nonce, false),
 );
+const upgradePageId = upgradeMedia[0].page;
+assert.ok(upgradePageId);
 assert.deepEqual(upgradeMedia, [
   {
     contentType: MP4_CONTENT_TYPE,
+    page: upgradePageId,
     source: 'player',
     url: 'https://ads.example/bumper.mp4',
   },
   {
     contentType: HLS_CONTENT_TYPE,
+    page: upgradePageId,
     source: 'player',
     url: 'https://cdn.example.com/live/playlist',
   },
@@ -542,6 +546,13 @@ assert.equal(
   undefined,
 );
 
+// The same page loaded again names a fresh URL for the stream, which replaces the first load's.
+const reloadedPage = bootDiscoveryPage(nonce);
+new reloadedPage.window.Hls().loadSource('https://cdn.example.com/live/playlist?expires=2');
+const reloadedMedia = parseDiscoveredMediaMessage(reloadedPage.posted[0], nonce, false);
+assert.notEqual(reloadedMedia.page, upgradePageId);
+assert.equal(preferDiscoveredMedia(upgradeMedia[1], reloadedMedia), reloadedMedia);
+
 // Network discovery reports one URL; the player's own URL still replaces it.
 const networkPage = bootDiscoveryPage(nonce);
 await networkPage.window.fetch('https://cdn.example.com/v5/prog_index.m3u8');
@@ -550,7 +561,11 @@ await tick();
 new networkPage.window.Hls().loadSource('https://cdn.example.com/master.m3u8');
 new networkPage.window.Hls().loadSource('https://cdn.example.com/backup.m3u8');
 assert.deepEqual(
-  networkPage.posted.map((message) => parseDiscoveredMediaMessage(message, nonce, false)),
+  networkPage.posted.map((message) => {
+    const { page, ...media } = parseDiscoveredMediaMessage(message, nonce, false);
+    assert.ok(page);
+    return media;
+  }),
   [
     {
       contentType: HLS_CONTENT_TYPE,

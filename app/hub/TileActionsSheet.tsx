@@ -1,4 +1,4 @@
-import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 export type TileActionName =
   | 'front'
@@ -47,30 +47,32 @@ export function TileActionsSheet({
           <Text accessibilityRole="header" style={styles.title}>
             {title}
           </Text>
-          {actions.map((action) => (
-            <Pressable
-              accessibilityLabel={action.label}
-              accessibilityRole="button"
-              accessibilityState={{ disabled: action.disabled === true }}
-              disabled={action.disabled}
-              key={action.name}
-              onPress={() => onAction(action.name)}
-              style={({ pressed }) => [
-                styles.row,
-                pressed && styles.pressed,
-                action.disabled && styles.disabled,
-              ]}
-            >
-              <Text
-                style={[
-                  styles.rowText,
-                  action.name === 'remove' && styles.removeText,
+          <ScrollView style={styles.rows}>
+            {actions.map((action) => (
+              <Pressable
+                accessibilityLabel={action.label}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: action.disabled === true }}
+                disabled={action.disabled}
+                key={action.name}
+                onPress={() => onAction(action.name)}
+                style={({ pressed }) => [
+                  styles.row,
+                  pressed && styles.pressed,
+                  action.disabled && styles.disabled,
                 ]}
               >
-                {action.label}
-              </Text>
-            </Pressable>
-          ))}
+                <Text
+                  style={[
+                    styles.rowText,
+                    action.name === 'remove' && styles.removeText,
+                  ]}
+                >
+                  {action.label}
+                </Text>
+              </Pressable>
+            ))}
+          </ScrollView>
           <Pressable
             accessibilityLabel="Cancel"
             accessibilityRole="button"
@@ -119,6 +121,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     minHeight: 58,
   },
+  rows: {
+    flexGrow: 0,
+  },
   rowText: {
     color: '#15354A',
     fontSize: 19,
@@ -128,6 +133,7 @@ const styles = StyleSheet.create({
   sheet: {
     backgroundColor: '#FFFFFF',
     borderRadius: 18,
+    maxHeight: '100%',
     maxWidth: 420,
     paddingBottom: 8,
     paddingHorizontal: 20,

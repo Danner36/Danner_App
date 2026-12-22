@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   BackHandler,
   findNodeHandle,
   Platform,
@@ -23,7 +24,9 @@ import {
   releaseWebViewScreen,
   removeWebViewStartScript,
 } from '../modules/danner-webview-start-script/src';
+import { flushWebViewCookies } from '../modules/danner-webview-cookies/src';
 import { isAllowedYouTubeUrl, shortsWatchUrl, YOUTUBE_HOME } from './navigation.ts';
+import { reopensByItself } from '../webPage/recovery.ts';
 import { SHIELD_SOURCE, YOUTUBE_SHIELD } from './shieldInjection.ts';
 
 // A development build can attach Chrome DevTools to this WebView for the harness.
@@ -46,13 +49,61 @@ export function YouTubeScreen({ onBackToMenu }: { onBackToMenu: () => void }) {
   // first YouTube page returns to the hub.
   const clearedPlaceholder = useRef(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
+  // The page to open: YouTube's home, or the last page after its process ended.
+  const [startUrl, setStartUrl] = useState(YOUTUBE_HOME);
+  const address = useRef(YOUTUBE_HOME);
+  const reopenedAt = useRef<number | undefined>(undefined);
+  const [stopped, setStopped] = useState(false);
   const [videoPlaying, setVideoPlaying] = useState(false);
   const [pageFullscreen, setPageFullscreen] = useState(false);
   const [onWatchPage, setOnWatchPage] = useState(false);
+  const [wideDevice, setWideDevice] = useState(false);
   const fullscreenRef = useRef(false);
   // YouTube loads only after the shield is registered as an Android document-start script,
   // so it runs before the page's first script. iPhone injects it at document start already.
   const [ready, setReady] = useState(Platform.OS !== 'android');
+
+  // Opens the last page in a new WebView, with nothing left over from the old page.
+  const reopen = useCallback(() => {
+    nativeCanGoBack.current = false;
+    pageCanGoBack.current = false;
+    fullscreenRef.current = false;
+    setVideoPlaying(false);
+    setPageFullscreen(false);
+    setOnWatchPage(false);
+    setStopped(false);
+    setStartUrl(address.current);
+    setLoadAttempt((attempt) => attempt + 1);
+  }, []);
+
+  // The phone can end the page's process, most often while another app is in front. What is left
+  // is a dead picture of the page, so the page opens again.
+  const onProcessGone = useCallback(() => {
+    const now = Date.now();
+    if (reopensByItself(reopenedAt.current, now)) {
+      reopenedAt.current = now;
+      reopen();
+      return;
+    }
+    fullscreenRef.current = false;
+    setVideoPlaying(false);
+    setPageFullscreen(false);
+    setOnWatchPage(false);
+    setStopped(true);
+  }, [reopen]);
+
+  // A sign-in made here is written to disk when the person leaves, before Android can end the app.
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') {
+        void flushWebViewCookies();
+      }
+    });
+    return () => {
+      subscription.remove();
+      void flushWebViewCookies();
+    };
+  }, []);
 
   useEffect(() => {
     if (Platform.OS !== 'android') {
@@ -61,7 +112,6 @@ export function YouTubeScreen({ onBackToMenu }: { onBackToMenu: () => void }) {
     let cancelled = false;
     let tag: number | null = null;
     setReady(false);
-    setVideoPlaying(false);
     clearedPlaceholder.current = false;
     void (async () => {
       try {
@@ -130,9 +180,14 @@ export function YouTubeScreen({ onBackToMenu }: { onBackToMenu: () => void }) {
     let since = 0;
     Accelerometer.setUpdateInterval(200);
     const subscription = Accelerometer.addListener(({ x, y }) => {
-      const ax = Math.abs(x);
-      const ay = Math.abs(y);
-      const reading = ax > 0.7 && ax > ay * 2 ? 'landscape' : ay > 0.7 && ay > ax * 2 ? 'portrait' : undefined;
+      const across = Math.abs(wideDevice ? y : x);
+      const along = Math.abs(wideDevice ? x : y);
+      const reading =
+        across > 0.7 && across > along * 2
+          ? 'landscape'
+          : along > 0.7 && along > across * 2
+            ? 'portrait'
+            : undefined;
       if (!reading) {
         return;
       }
@@ -159,7 +214,7 @@ export function YouTubeScreen({ onBackToMenu }: { onBackToMenu: () => void }) {
       }
     });
     return () => subscription.remove();
-  }, [onWatchPage, pageFullscreen]);
+  }, [onWatchPage, pageFullscreen, wideDevice]);
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -198,14 +253,22 @@ export function YouTubeScreen({ onBackToMenu }: { onBackToMenu: () => void }) {
   const onMessage = useCallback((event: WebViewMessageEvent) => {
     try {
       const message = JSON.parse(event.nativeEvent.data) as {
+        address?: unknown;
         canGoBack?: unknown;
         fullscreen?: unknown;
         playing?: unknown;
         source?: unknown;
         watch?: unknown;
+        wide?: unknown;
       };
       if (message.source !== SHIELD_SOURCE) {
         return;
+      }
+      if (typeof message.address === 'string' && isAllowedYouTubeUrl(message.address)) {
+        address.current = message.address;
+      }
+      if (typeof message.wide === 'boolean') {
+        setWideDevice(message.wide);
       }
       if (typeof message.canGoBack === 'boolean') {
         pageCanGoBack.current = message.canGoBack;
@@ -273,23 +336,19 @@ export function YouTubeScreen({ onBackToMenu }: { onBackToMenu: () => void }) {
           injectedJavaScriptBeforeContentLoaded={SHIELD}
           injectedJavaScriptBeforeContentLoadedForMainFrameOnly
           mediaPlaybackRequiresUserAction={false}
+          onContentProcessDidTerminate={onProcessGone}
           onMessage={onMessage}
           onNavigationStateChange={onNavigationStateChange}
+          onRenderProcessGone={onProcessGone}
           onShouldStartLoadWithRequest={allowNavigation}
           originWhitelist={['*']}
           ref={webViewRef}
           renderError={() => (
-            <View style={styles.center}>
-              <Text style={styles.errorTitle}>YouTube did not open</Text>
-              <Text style={styles.errorText}>Check that this phone is online, then tap Retry.</Text>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => setLoadAttempt((attempt) => attempt + 1)}
-                style={({ pressed }) => [styles.retry, pressed && styles.pressed]}
-              >
-                <Text style={styles.retryText}>Retry</Text>
-              </Pressable>
-            </View>
+            <PageError
+              onRetry={reopen}
+              text="Check that this phone is online, then tap Retry."
+              title="YouTube did not open"
+            />
           )}
           renderLoading={() => (
             <View style={styles.center}>
@@ -298,13 +357,32 @@ export function YouTubeScreen({ onBackToMenu }: { onBackToMenu: () => void }) {
           )}
           setSupportMultipleWindows={false}
           sharedCookiesEnabled
-          source={ready ? { uri: YOUTUBE_HOME } : BLANK}
+          source={ready ? { uri: startUrl } : BLANK}
           startInLoadingState
           style={styles.web}
           webviewDebuggingEnabled={DEBUGGABLE}
           {...(Platform.OS === 'android' ? { overScrollMode: 'never' as const } : {})}
         />
+        {stopped ? (
+          <PageError onRetry={reopen} text="Tap Retry to open it again." title="YouTube stopped" />
+        ) : null}
       </View>
+    </View>
+  );
+}
+
+function PageError({ onRetry, text, title }: { onRetry: () => void; text: string; title: string }) {
+  return (
+    <View style={styles.center}>
+      <Text style={styles.errorTitle}>{title}</Text>
+      <Text style={styles.errorText}>{text}</Text>
+      <Pressable
+        accessibilityRole="button"
+        onPress={onRetry}
+        style={({ pressed }) => [styles.retry, pressed && styles.pressed]}
+      >
+        <Text style={styles.retryText}>Retry</Text>
+      </Pressable>
     </View>
   );
 }

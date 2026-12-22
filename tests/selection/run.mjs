@@ -25,7 +25,13 @@ import {
 } from '../../app/picker/catalogModel.ts';
 import { buildSnapshot, snapshotHoldsCatalog } from '../../app/scripts/build-catalog-snapshot.mjs';
 import { updatedInPlace } from '../../app/selection/installInfo.ts';
-import { loadSelection, parseSelectionDocument, SELECTION_KEY } from '../../app/selection/migrations.ts';
+import {
+  loadSelection,
+  parseSelectionDocument,
+  SELECTION_KEY,
+  startOverSelection,
+  UNREADABLE_SELECTION_KEY,
+} from '../../app/selection/migrations.ts';
 import {
   addPro,
   addSchoolSports,
@@ -417,6 +423,45 @@ await test('a failed removal of old keys still leaves the phone seeded', async (
   const loaded = await load(storage);
   assert.equal(loaded.readOnly, false);
   assert.deepEqual(keysOf(loaded.selection), PRESET_KEYS);
+});
+
+// Starting over.
+await test('only a damaged stored value offers to start over', async () => {
+  const unreadable = async (text, failing) =>
+    (await load(fakeStorage({ [SELECTION_KEY]: text }, failing))).unreadable === true;
+  const tile = JSON.stringify(GUARDIANS_TILE);
+  assert.equal(await unreadable('{not json'), true);
+  assert.equal(await unreadable('{"schema":1}'), true);
+  assert.equal(await unreadable('{"schema":0,"tiles":[]}'), true);
+  assert.equal(await unreadable(`{"schema":1,"tiles":[${tile},{"key":"bad"}]}`), true);
+  assert.equal(await unreadable('{not json', ['multiGet']), false);
+  assert.equal(await unreadable(`{"schema":1,"tiles":[${tile}]}`, ['setItem']), false);
+  assert.equal(await unreadable('{"schema":2}'), false);
+  assert.equal(await unreadable(`{"schema":2,"tiles":[${tile}]}`), false);
+});
+
+await test('starting over copies the stored value, then saves the tiles still shown', async () => {
+  const text = JSON.stringify({ schema: 1, tiles: [GUARDIANS_TILE, { key: 'bad' }], updatedAt: '' });
+  const storage = fakeStorage({ [SELECTION_KEY]: text });
+  const { selection: shown } = await load(storage);
+  const selection = await startOverSelection(shown, storage, NOW);
+  assert.deepEqual(writes(storage), [
+    ['setItem', UNREADABLE_SELECTION_KEY],
+    ['setItem', SELECTION_KEY],
+  ]);
+  assert.equal(storage.data.get(UNREADABLE_SELECTION_KEY), text);
+  const next = await load(storage);
+  assert.equal(next.readOnly, false);
+  assert.deepEqual(next.selection, selection);
+  assert.deepEqual(keysOf(next.selection), ['mlb-5']);
+  assert.deepEqual(next.selection.modules, [YOUTUBE_TV_MODULE]);
+});
+
+await test('a failed copy leaves the stored value in place', async () => {
+  const storage = fakeStorage({ [SELECTION_KEY]: '{not json' }, [`setItem:${UNREADABLE_SELECTION_KEY}`]);
+  const { selection: shown } = await load(storage);
+  await assert.rejects(startOverSelection(shown, storage, NOW));
+  assert.equal(storage.data.get(SELECTION_KEY), '{not json');
 });
 
 // Migrations.

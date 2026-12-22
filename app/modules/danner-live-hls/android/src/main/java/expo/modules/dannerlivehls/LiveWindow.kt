@@ -5,15 +5,18 @@ import java.net.URL
 /** One upstream segment: its absolute [url] and the tag lines written before it. */
 internal class LiveSegment(val upstreamSequence: Long, val url: String, val tags: List<String>)
 
-/** A plain live playlist, or null from [parseLivePlaylist] when the relay must pass it through. */
-internal class LivePlaylist(val targetDuration: Int, val segments: List<LiveSegment>)
+/** [ended] when the provider says that no more segments follow. */
+internal class LivePlaylist(
+  val targetDuration: Int,
+  val segments: List<LiveSegment>,
+  val ended: Boolean,
+)
 
 /**
  * Tags whose meaning depends on the provider's own numbering or on earlier lines. A playlist
  * with any of these is passed through instead of being renumbered.
  */
 private val PASSTHROUGH_TAGS = listOf(
-  "#EXT-X-ENDLIST",
   "#EXT-X-KEY",
   "#EXT-X-MAP",
   "#EXT-X-BYTERANGE",
@@ -24,11 +27,18 @@ private val PASSTHROUGH_TAGS = listOf(
   "#EXT-X-STREAM-INF",
 )
 
+private const val ENDLIST = "#EXT-X-ENDLIST"
+
 private val SEGMENT_TAGS = listOf("#EXTINF", "#EXT-X-DISCONTINUITY", "#EXT-X-PROGRAM-DATE-TIME")
 
+/**
+ * A plain live playlist, or null for one the relay cannot renumber. A list with no segments is
+ * a failed read, since a provider answers one now and then between good lists.
+ */
 internal fun parseLivePlaylist(body: String, base: URL): LivePlaylist? {
   var target = 0
   var sequence = 0L
+  var ended = false
   val tags = ArrayList<String>()
   val segments = ArrayList<LiveSegment>()
   for (rawLine in playlistText(body).lines()) {
@@ -41,6 +51,7 @@ internal fun parseLivePlaylist(body: String, base: URL): LivePlaylist? {
       line.startsWith("#EXT-X-MEDIA-SEQUENCE:") ->
         sequence = line.substringAfter(':').trim().toLongOrNull() ?: return null
       line.startsWith("#EXT-X-DISCONTINUITY-SEQUENCE") -> Unit
+      line.startsWith(ENDLIST) -> ended = true
       line.startsWith("#") -> if (SEGMENT_TAGS.any { line.startsWith(it) }) tags.add(line)
       else -> {
         val url = resolveUri(base, line) ?: return null
@@ -49,7 +60,10 @@ internal fun parseLivePlaylist(body: String, base: URL): LivePlaylist? {
       }
     }
   }
-  return if (target > 0 && segments.isNotEmpty()) LivePlaylist(target, segments) else null
+  if (segments.isEmpty()) {
+    throw UpstreamException("the live playlist lists no segments")
+  }
+  return if (target > 0) LivePlaylist(target, segments, ended) else null
 }
 
 /**
@@ -72,6 +86,10 @@ internal class LiveWindow {
   private var lastUpstream: Long? = null
   private var lastPublished: Long? = null
   private var advancedAt = 0L
+
+  /** The game is over: the list closes with the end marker, and the TV stops after it. */
+  var ended = false
+    private set
 
   val publishedCount: Int
     get() = published.size
@@ -106,28 +124,42 @@ internal class LiveWindow {
 
   private var forceDiscontinuity = false
 
-  /** Publishes waiting segments in order, stopping at the first that is not [ready]. */
-  fun publish(now: Long, ready: (String) -> Boolean) {
-    while (pending.isNotEmpty()) {
-      val next = pending.first()
-      if (!ready(next.segment.url)) {
-        if (now - next.since <= GIVE_UP_AFTER_MS) {
-          return
-        }
-        pending.removeFirst()
-        continue
-      }
-      pending.removeFirst()
-      val previous = lastPublished
-      val gap = previous != null && next.segment.upstreamSequence != previous + 1
-      val named = next.segment.tags.any { it.startsWith(DISCONTINUITY) }
-      published.addLast(Published(next.segment, gap || named || forceDiscontinuity))
-      forceDiscontinuity = false
-      lastPublished = next.segment.upstreamSequence
-      while (published.size > WINDOW_SEGMENTS) {
-        dropOldest()
-      }
+  /**
+   * Takes the result of fetching [url], the oldest waiting segment, and lists it when it is
+   * [ready]. Only that segment is judged: the ones behind it have not been tried yet, and on a
+   * slow connection they are older than [GIVE_UP_AFTER_MS] before their turn comes.
+   *
+   * False means [url] is still waiting, so nothing after it can be listed yet.
+   */
+  fun settle(url: String, ready: Boolean, now: Long): Boolean {
+    val next = pending.firstOrNull()?.takeIf { it.segment.url == url } ?: return false
+    if (!ready && now - next.since <= GIVE_UP_AFTER_MS) {
+      return false
     }
+    pending.removeFirst()
+    if (!ready) {
+      return true
+    }
+    val previous = lastPublished
+    val gap = previous != null && next.segment.upstreamSequence != previous + 1
+    val named = next.segment.tags.any { it.startsWith(DISCONTINUITY) }
+    published.addLast(Published(next.segment, gap || named || forceDiscontinuity))
+    forceDiscontinuity = false
+    lastPublished = next.segment.upstreamSequence
+    while (published.size > WINDOW_SEGMENTS) {
+      dropOldest()
+    }
+    return true
+  }
+
+  /**
+   * Called when the provider's list says it ended. True once that has held for
+   * [END_AFTER_MS] with every segment listed, because one host can say so in the middle of a
+   * game that goes on at another.
+   */
+  fun end(now: Long): Boolean {
+    ended = pending.isEmpty() && published.isNotEmpty() && stalledFor(now) > END_AFTER_MS
+    return ended
   }
 
   /** Forgets everything listed so far; numbering continues. Used after polling was paused. */
@@ -166,6 +198,9 @@ internal class LiveWindow {
       }
       builder.append(path(entry.segment.url)).append('\n')
     }
+    if (ended) {
+      builder.append(ENDLIST).append('\n')
+    }
     return builder.toString()
   }
 
@@ -173,6 +208,7 @@ internal class LiveWindow {
     const val WINDOW_SEGMENTS = 8
     const val GIVE_UP_AFTER_MS = 10_000L
     const val RESTART_AFTER_MS = 25_000L
+    const val END_AFTER_MS = 20_000L
     private const val DISCONTINUITY = "#EXT-X-DISCONTINUITY"
   }
 }

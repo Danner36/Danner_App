@@ -3,9 +3,11 @@ package expo.modules.dannerpictureinpicture
 import android.app.Activity
 import android.app.Application
 import android.app.PictureInPictureParams
+import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.util.Rational
 import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
@@ -59,8 +61,12 @@ class DannerPictureInPictureModule : Module() {
   private fun inPictureInPicture(activity: Activity): Boolean =
     Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && activity.isInPictureInPictureMode
 
+  private fun screenOn(activity: Activity): Boolean =
+    (activity.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive != false
+
   // Closing the small window stops the activity while it is still in picture-in-picture;
-  // expanding it resumes the activity full size.
+  // expanding it resumes the activity full size. Turning the screen off stops the activity too,
+  // but the window is still there when the phone is unlocked.
   private fun register() {
     val application = appContext.reactContext?.applicationContext as? Application ?: return
     val lifecycle = object : Application.ActivityLifecycleCallbacks {
@@ -79,7 +85,7 @@ class DannerPictureInPictureModule : Module() {
       }
 
       override fun onActivityStopped(activity: Activity) {
-        if (inPictureInPicture) {
+        if (inPictureInPicture && screenOn(activity)) {
           inPictureInPicture = false
           report(false)
           sendEvent("onPictureInPictureClosed", emptyMap<String, Any>())

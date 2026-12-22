@@ -41,6 +41,13 @@ export function slugifyName(value) {
     .replace(/^-+|-+$/g, '');
 }
 
+// The spellings of a team's slug a listing link may use, any one of which matches: the plain slug,
+// and for a name with "&" the one that writes it out ("Texas A&M" -> "texas-am", "texas-a-and-m").
+// catalog/overrides.json holds the spellings no rule gives.
+export function hrefNeedlesForName(name) {
+  return [...new Set([slugifyName(name), slugifyName(String(name ?? '').replaceAll('&', ' and '))])];
+}
+
 function normalizedName(value) {
   return String(value ?? '')
     .normalize('NFKD')
@@ -87,7 +94,7 @@ export function mapTeam(team, leagueKey) {
   if (color) entry.color = color;
   if (alternateColor) entry.alternateColor = alternateColor;
   if (logo) entry.logo = logo;
-  entry.hrefNeedles = [slugifyName(entry.name)];
+  entry.hrefNeedles = hrefNeedlesForName(entry.name);
   return entry;
 }
 

@@ -11,6 +11,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { adapterFor } from '../leagues/registry.ts';
 import type { LeagueAdapter, LivePoll } from '../leagues/types.ts';
 import { AudioPlayer } from '../playback/AudioPlayer';
@@ -199,7 +200,10 @@ export function TeamScreen({
             return kept.length > 0 ? [...nextStreams, ...kept] : nextStreams;
           });
         }
-        setError(snapshotResult.status === 'rejected' ? errorMessage : undefined);
+        // An older refresh that fails late says nothing about the newer games on screen.
+        if (startedAt >= appliedSnapshotAtRef.current) {
+          setError(snapshotResult.status === 'rejected' ? errorMessage : undefined);
+        }
       } finally {
         setRefreshing(false);
       }
@@ -308,9 +312,9 @@ export function TeamScreen({
     const subscription = BackHandler.addEventListener(
       'hardwareBackPress',
       () => {
+        // This handler runs before StreamPlayer's, which closes the player and stops the TV relay.
         if (selectedStream) {
-          setSelectedStream(undefined);
-          return true;
+          return false;
         }
         onBack();
         return true;
@@ -321,12 +325,17 @@ export function TeamScreen({
   }, [onBack, selectedStream]);
 
   const closeStream = useCallback(() => setSelectedStream(undefined), []);
+  // The player covers the full width, so only the scrolling content keeps clear of the sides.
+  const insets = useSafeAreaInsets();
 
   return (
     <View style={styles.screen}>
       <ScrollView
         bounces={false}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingLeft: insets.left, paddingRight: insets.right },
+        ]}
         decelerationRate="fast"
         overScrollMode="never"
         refreshControl={

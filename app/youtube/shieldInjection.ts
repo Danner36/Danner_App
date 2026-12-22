@@ -7,7 +7,8 @@
 //   end, or skipped with the player's own button;
 // - a style sheet hides ad slots, promoted cards, Shorts shelves and the Shorts tab;
 // - a Shorts link opens the same video in the normal watch page;
-// - pulling down at the top of a page other than a watch page loads it again.
+// - pulling down at the top of a page other than a watch page loads it again;
+// - a video watched before starts where it was left.
 // `window.__DANNER_YT_SHIELD__` counts each action so a harness can read it.
 
 export const SHIELD_SOURCE = 'danner-youtube';
@@ -29,7 +30,7 @@ export const YOUTUBE_SHIELD = `
     pruned: 0,
     shorts: 0,
     skipped: 0,
-    version: 2
+    version: 3
   };
   window.__DANNER_YT_SHIELD__ = stats;
 
@@ -618,12 +619,181 @@ export const YOUTUBE_SHIELD = `
     }
   }
 
+  // The mobile site draws the red bar of a partly watched video, but the link it opens can lack a
+  // start time, and the video then begins again at 0:00. Signed out, YouTube keeps no position at
+  // all. So the page saves where each video was left, and reads the bars for a video that was
+  // watched on another device.
+  var RESUME_KEY = 'danner-resume';
+  var BARS_KEY = 'danner-bars';
+  var RESUME_LIMIT = 200;
+  var BAR_SELECTOR = '[class*="ResumePlayback" i][style*="width"], [class*="resume-playback" i][style*="width"], [class*="ProgressBar" i][style*="width"]';
+  var visit;
+
+  function readStore(area, key) {
+    try {
+      var value = nativeParse(window[area].getItem(key) || '{}');
+      return value && typeof value === 'object' ? value : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function writeStore(area, key, value) {
+    var ids = Object.keys(value);
+    if (ids.length > RESUME_LIMIT) {
+      ids.sort(function (a, b) {
+        return value[a].at - value[b].at;
+      }).slice(0, ids.length - RESUME_LIMIT).forEach(function (id) {
+        delete value[id];
+      });
+    }
+    try {
+      window[area].setItem(key, JSON.stringify(value));
+    } catch (_) {}
+  }
+
+  function watchIdOf(href) {
+    try {
+      var url = new URL(href, window.location.href);
+      return url.pathname === '/watch' ? url.searchParams.get('v') || undefined : undefined;
+    } catch (_) {
+      return undefined;
+    }
+  }
+
+  // The video a bar belongs to: the only one linked from the nearest element around the bar that
+  // links to any.
+  function barVideoId(bar) {
+    var node = bar;
+    for (var depth = 0; node && node.querySelectorAll && depth < 12; depth += 1) {
+      var links = node.tagName === 'A' ? [node] : node.querySelectorAll('a[href*="/watch?"]');
+      var id;
+      for (var i = 0; i < links.length; i += 1) {
+        var next = watchIdOf(links[i].getAttribute('href'));
+        if (next && id && next !== id) {
+          return undefined;
+        }
+        id = next || id;
+      }
+      if (id) {
+        return id;
+      }
+      node = node.parentNode;
+    }
+    return undefined;
+  }
+
+  function noteBars() {
+    var bars = document.querySelectorAll(BAR_SELECTOR);
+    if (bars.length === 0) {
+      return;
+    }
+    var known = readStore('sessionStorage', BARS_KEY);
+    var changed = false;
+    for (var i = 0; i < bars.length; i += 1) {
+      var width = /^([\\d.]+)%$/.exec((bars[i].style && bars[i].style.width) || '');
+      if (!width || (bars[i].closest && bars[i].closest('.html5-video-player, #player-container-id, ytm-player'))) {
+        continue;
+      }
+      var id = barVideoId(bars[i]);
+      var percent = Number(width[1]);
+      if (id && percent > 0 && !(known[id] && known[id].percent === percent)) {
+        known[id] = { at: Date.now(), percent: percent };
+        changed = true;
+      }
+    }
+    if (changed) {
+      writeStore('sessionStorage', BARS_KEY, known);
+    }
+  }
+  document.addEventListener('touchstart', noteBars, passive);
+
+  // How far a guess from a bar, which is a whole percent, can be off.
+  function resumeSlack(length) {
+    return Math.max(10, length * 0.02);
+  }
+
+  // Seconds to start at; 0 for a video that is new, barely started, or finished.
+  function resumePoint(id, length) {
+    var bar = readStore('sessionStorage', BARS_KEY)[id];
+    var own = readStore('localStorage', RESUME_KEY)[id];
+    var position = bar ? (length * Math.min(bar.percent, 100)) / 100 : 0;
+    if (own && (!bar || own.at > bar.at || Math.abs(own.position - position) <= resumeSlack(length))) {
+      position = own.position;
+    }
+    return position < 10 || length - position < Math.min(60, length * 0.05) ? 0 : position;
+  }
+
+  // A start time in the address, such as t=90, t=90s or t=1h2m3s.
+  function addressStart() {
+    try {
+      var query = new URL(window.location.href).searchParams;
+      var parts = /^(?:(\\d+)h)?(?:(\\d+)m)?(?:(\\d+)s?)?$/.exec(query.get('t') || query.get('start') || '');
+      return parts ? Number(parts[1] || 0) * 3600 + Number(parts[2] || 0) * 60 + Number(parts[3] || 0) : 0;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  function youTubeStart(response) {
+    var config = response.playerConfig && response.playerConfig.playbackStartConfig;
+    return Number(config && config.startSeconds) || 0;
+  }
+
+  function resumeVideo() {
+    var id = watchIdOf(window.location.href);
+    if (!id) {
+      visit = undefined;
+      return;
+    }
+    if (!visit || visit.id !== id) {
+      visit = { id: id, saved: 0, settled: false, sought: 0, tries: 0 };
+    }
+    var player = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
+    var video = player && player.querySelector('video');
+    if (!video || video.readyState < 1 || typeof player.getPlayerResponse !== 'function') {
+      return;
+    }
+    if (player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting')) {
+      return;
+    }
+    var response = player.getPlayerResponse() || {};
+    var details = response.videoDetails || {};
+    var length = Number(details.lengthSeconds) || 0;
+    // While the player still holds another video or an ad, the lengths differ.
+    if (details.videoId !== id || details.isLive || !length || !(Math.abs(video.duration - length) <= 5)) {
+      return;
+    }
+    var now = Date.now();
+    if (!visit.settled) {
+      // A start YouTube chose itself stands. One of a few seconds only continues a feed preview.
+      var target = addressStart() || youTubeStart(response) >= 30 ? 0 : resumePoint(id, length);
+      if (!target || video.currentTime >= target - resumeSlack(length) || visit.tries >= 3) {
+        visit.settled = true;
+      } else if (now - visit.sought >= 1000) {
+        visit.sought = now;
+        visit.tries += 1;
+        stats.resumed = (stats.resumed || 0) + 1;
+        player.seekTo(target, true);
+      }
+      return;
+    }
+    if (video.currentTime >= 10 && (video.ended || (!video.paused && now - visit.saved >= 5000))) {
+      visit.saved = now;
+      var positions = readStore('localStorage', RESUME_KEY);
+      positions[id] = { at: now, position: Math.floor(video.currentTime) };
+      writeStore('localStorage', RESUME_KEY, positions);
+    }
+  }
+
   // A stream with its ads stitched in cannot start once its ad data is removed, and sits at
   // 0:00. A video stuck that way for 5 seconds is loaded again, at most twice, which usually
   // brings a stream without stitched ads.
   var stall = { id: '', since: 0, tries: 0 };
   function recoverStall() {
     if (!/^\\/watch/.test(window.location.pathname)) {
+      // The same video opened again later gets its own 5 seconds.
+      stall.id = '';
       return;
     }
     var player = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
@@ -662,7 +832,7 @@ export const YOUTUBE_SHIELD = `
       } catch (_) {}
       return;
     }
-    var start = (response.playerConfig && response.playerConfig.playbackStartConfig && response.playerConfig.playbackStartConfig.startSeconds) || 0;
+    var start = addressStart() || youTubeStart(response) || resumePoint(id, Number(response.videoDetails.lengthSeconds) || 0);
     try {
       player.loadVideoById(id, start);
     } catch (_) {}
@@ -681,7 +851,8 @@ export const YOUTUBE_SHIELD = `
   // In-page navigation does not reach the native history state, so the page reports whether
   // it can go back; Android hardware back reads it.
   // It also reports whether a video is playing, so the app keeps the screen awake only then.
-  // It reports fullscreen too, so the app turns to landscape for it.
+  // It reports fullscreen too, so the app turns to landscape for it, and its address, so the app
+  // can open the same page again if Android or iOS ends the page's process.
   var reported = '';
 
   // Whether a video fills the screen: the page's fullscreen, or iPhone's own video player.
@@ -732,6 +903,16 @@ export const YOUTUBE_SHIELD = `
     return window.innerWidth > window.innerHeight;
   }
 
+  // Whether the device's own upright position is landscape, as on some tablets. The app's motion
+  // sensor measures from that position.
+  function isWideDevice() {
+    try {
+      return isLandscape() === (window.screen.orientation.angle % 180 === 0);
+    } catch (_) {
+      return false;
+    }
+  }
+
   function onOrientation() {
     if (isLandscape()) {
       enterFullscreen();
@@ -772,13 +953,15 @@ export const YOUTUBE_SHIELD = `
     }
     stats.playing = playing;
     stats.fullscreen = fullscreen;
-    var state = canGoBack + ':' + playing + ':' + fullscreen + ':' + watch;
+    var address = window.location.href;
+    var wide = isWideDevice();
+    var state = [canGoBack, playing, fullscreen, watch, wide, address].join(' ');
     if (state === reported || !window.ReactNativeWebView) {
       return;
     }
     reported = state;
     try {
-      window.ReactNativeWebView.postMessage(JSON.stringify({ canGoBack: canGoBack, fullscreen: fullscreen, playing: playing, source: 'danner-youtube', watch: watch }));
+      window.ReactNativeWebView.postMessage(JSON.stringify({ address: address, canGoBack: canGoBack, fullscreen: fullscreen, playing: playing, source: 'danner-youtube', watch: watch, wide: wide }));
     } catch (_) {}
   }
 
@@ -796,10 +979,16 @@ export const YOUTUBE_SHIELD = `
     try {
       recoverStall();
     } catch (_) {}
+    try {
+      resumeVideo();
+    } catch (_) {}
   }, 250);
   setInterval(function () {
     try {
       countHidden();
+    } catch (_) {}
+    try {
+      noteBars();
     } catch (_) {}
   }, 2000);
 })();

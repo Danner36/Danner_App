@@ -57,7 +57,7 @@ const expectations = {
   },
   final: (labels) => {
     assert.ok(has(labels, 'WIN'), 'WIN badge');
-    assert.ok(has(labels, 'Final'), 'Final status');
+    assert.ok(has(labels, 'FINAL'), 'FINAL status');
     assert.ok(!hasPrefix(labels, 'Play video'), 'no Play after Final');
     assert.ok(!hasPrefix(labels, 'Listen to audio'), 'no Listen after Final');
   },

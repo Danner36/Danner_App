@@ -109,6 +109,20 @@ export function gameHasScore(game: TeamGame): boolean {
   return away + home > 0;
 }
 
+// ESPN and MLB report a called-off game as Final with no score or 0-0, which would read as a
+// result. ESPN also reports a suspended game as Final, so only a score that was played shows.
+export function gameShowsScores(game: TeamGame): boolean {
+  const interruption = gameInterruption(game.status);
+  if (interruption === 'postponed' || interruption === 'canceled') {
+    return false;
+  }
+  return (
+    game.abstractState === 'Live' ||
+    (game.abstractState === 'Final' &&
+      (interruption !== 'suspended' || gameHasScore(game)))
+  );
+}
+
 function possessionSide(
   game: TeamGame,
   espnTeamId: number,
@@ -129,9 +143,7 @@ export function scoreHeaderFor(
   teamName: string,
   espnTeamId: number,
 ): ScoreHeader {
-  const showScores =
-    game.abstractState === 'Live' || game.abstractState === 'Final';
-  const scores = showScores ? sideScores(game) : undefined;
+  const scores = gameShowsScores(game) ? sideScores(game) : undefined;
   const possession = possessionSide(game, espnTeamId);
   const row = (side: 'away' | 'home'): ScoreHeaderRow => {
     const isFollowed = game.isHome === (side === 'home');

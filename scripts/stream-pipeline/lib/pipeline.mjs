@@ -5,13 +5,14 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import { checkRequest, loadCatalog, repoRoot, requestFromEnv, validationForTeam } from './catalog.mjs';
+import { checkRequest, loadCatalog, opponentSlugs, repoRoot, requestFromEnv, validationForTeam } from './catalog.mjs';
 import {
   configProblem,
   graceMinutesFor,
   hrefNeedlesFor,
   leagueHintsFor,
   mergeConfig,
+  otherSportHintsFor,
   readDefaults,
   readSecretConfig,
   requireOpponentFor,
@@ -76,7 +77,7 @@ function capFirstSource(sources, timing) {
 }
 
 // Masks every source host before anything else can run, so a config that later fails its checks
-// still cannot print one. Returns { config, sources, allSources } or { problem }.
+// still cannot print one. Returns { config, catalog, sources, allSources } or { problem }.
 export async function loadRunConfig({ catalogDir, configPath, redactor, sourceOnly }) {
   const read = await readSecretConfig(configPath);
   if (read.problem) {
@@ -86,7 +87,8 @@ export async function loadRunConfig({ catalogDir, configPath, redactor, sourceOn
     redactor.add(url);
   }
   const config = mergeConfig(await readDefaults(), read.secret ?? {});
-  const problem = configProblem(read.secret, config, await loadCatalog(catalogDir));
+  const catalog = await loadCatalog(catalogDir);
+  const problem = configProblem(read.secret, config, catalog);
   if (problem) {
     return { problem };
   }
@@ -97,6 +99,7 @@ export async function loadRunConfig({ catalogDir, configPath, redactor, sourceOn
   }
   return {
     allSources,
+    catalog,
     config,
     sources: selected.sourceOnly
       ? allSources.filter((source) => source.number === selected.sourceOnly)
@@ -188,7 +191,7 @@ export async function runPipeline(options = {}) {
   if (loaded.problem) {
     return finish('config_invalid', loaded.problem, false);
   }
-  const { allSources, config, sources } = loaded;
+  const { allSources, catalog, config, sources } = loaded;
 
   const fetchImpl = options.fetchImpl ?? fetch;
   const now = options.now ?? new Date();
@@ -266,6 +269,8 @@ export async function runPipeline(options = {}) {
 
   const extractListing = options.extractListing ?? extractFromListing;
   const leagueHints = leagueHintsFor(config, team);
+  const otherSportHints = otherSportHintsFor(config, team);
+  const slugs = opponentSlugs(catalog, team, game);
   const attemptSource = async ({
     context,
     isAbandoned,
@@ -280,6 +285,9 @@ export async function runPipeline(options = {}) {
       hrefNeedles: hrefNeedlesFor(config, source, team),
       leagueHints,
       opponentName: game.opponentName,
+      opponentSlugs: slugs.opponentSlugs,
+      otherSportHints,
+      otherTeamSlugs: slugs.otherTeamSlugs,
       requireOpponent: requireOpponentFor(config, source, team) || requireOpponent,
       sourceAttempt: {
         context,

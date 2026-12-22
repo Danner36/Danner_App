@@ -58,6 +58,25 @@ export async function loadCatalog(catalogDir = catalogDirectory()) {
   return { leagues, teams };
 }
 
+// The slugs that tell whose game a listing link is for: the opponent's own spellings, and those of
+// every other team in the league. The opponent is found by id, because ESPN can give a women's team
+// another name than the catalog does.
+export function opponentSlugs(catalog, team, game) {
+  const others = [...(catalog?.teams.values() ?? [])].filter(
+    (entry) => entry.key !== team.key && entry.key.startsWith(`${team.league}-`) && Array.isArray(entry.hrefNeedles),
+  );
+  const idOf = (entry) => (team.schedule.provider === 'mlb-statsapi' ? entry.statsapi?.teamId : entry.espnId);
+  const opponent =
+    game.opponentId === undefined
+      ? undefined
+      : others.find((entry) => String(idOf(entry)) === String(game.opponentId));
+  const known = new Set([...team.hrefNeedles, ...(opponent?.hrefNeedles ?? [])]);
+  return {
+    opponentSlugs: opponent?.hrefNeedles ?? [],
+    otherTeamSlugs: others.flatMap((entry) => entry.hrefNeedles).filter((slug) => !known.has(slug)),
+  };
+}
+
 const rejected = (code, message) => ({ code, message });
 
 // Checks the key against the regex and the catalog, the sport against the team, and the event id

@@ -26,7 +26,7 @@ import {
 import type { PlayableStream } from '../streams/sources.ts';
 import { isGetVideoAvailable } from '../streams/workerConfig.ts';
 import { countdownLabel, gameTimeLabel } from './engine/dates.ts';
-import { scoreHeaderFor } from './engine/scoreHeader.ts';
+import { gameShowsScores, scoreHeaderFor } from './engine/scoreHeader.ts';
 import { authorizedStreamsForGame } from './engine/streamMatch.ts';
 import type {
   GameInterruption,
@@ -36,6 +36,7 @@ import type {
 import {
   gameInterruption,
   isVideoWindowOpen,
+  livePollIntervalMs,
   playbackBlocked,
   recapResult,
 } from './engine/videoWindow.ts';
@@ -44,7 +45,6 @@ import { opponentLogoFor } from './opponentLogo';
 import { teamBoardLabel } from './theme';
 import { useWinChance } from './useWinChance';
 
-const LIVE_SCOREBOARD_INTERVAL_MS = 5_000;
 const COUNTDOWN_INTERVAL_MS = 1_000;
 // A delayed game shows no countdown, but the video window still opens on the clock.
 const DELAYED_TICK_INTERVAL_MS = 30_000;
@@ -164,8 +164,9 @@ function FeaturedGameCard({
   const interruption = gameInterruption(game.status);
   const isLive = game.abstractState === 'Live';
   const isFinal = game.abstractState === 'Final' && !interruption;
+  const showsBoard = isLive && gameShowsScores(game);
   const arenaBoard =
-    isLive && game.scoreboard === 'basketball' && game.board?.kind === 'basketball'
+    showsBoard && game.scoreboard === 'basketball' && game.board?.kind === 'basketball'
       ? game.board
       : undefined;
   const recap = isFinal ? recapResult(game) : undefined;
@@ -197,7 +198,7 @@ function FeaturedGameCard({
   const showVideoTiming = !videoWindowOpen && !blocksVideo && game.timeValid;
   const showGetVideoBlock = videoWindowOpen && visibleStreams.length === 0;
   const hasBoardDetail =
-    isLive && game.board !== undefined && game.board.kind !== 'basketball';
+    showsBoard && game.board !== undefined && game.board.kind !== 'basketball';
   const hasContentBelowHeader = Boolean(
     sportStatusLabel ||
       interruption ||
@@ -509,10 +510,7 @@ export function FeaturedGameSlot({
   const startReached =
     game.timeValid && nowMs >= new Date(game.gameDate).getTime();
   const blocked = playbackBlocked(game);
-  // The live poll also runs once the start time passes, so Live does not wait for the ten-minute
-  // schedule refresh.
-  const pollsLive =
-    state === 'Live' || (awaitingStart && startReached && !blocked);
+  const livePollMs = livePollIntervalMs(game, nowMs);
 
   // The countdown reaching zero refreshes the games once. Opening the screen after the start time
   // does not count.
@@ -532,7 +530,7 @@ export function FeaturedGameSlot({
   }, [awaitingStart, load, startReached]);
 
   useEffect(() => {
-    if (!pollsLive || HARNESS_ACTIVE) {
+    if (livePollMs === undefined || HARNESS_ACTIVE) {
       return;
     }
     const adapter = adapterFor(gameRef.current.adapter);
@@ -577,10 +575,7 @@ export function FeaturedGameSlot({
     };
 
     void refresh();
-    const interval = setInterval(
-      () => void refresh(),
-      LIVE_SCOREBOARD_INTERVAL_MS,
-    );
+    const interval = setInterval(() => void refresh(), livePollMs);
     const appState = AppState.addEventListener('change', (next) => {
       if (next === 'active') {
         void refresh();
@@ -591,7 +586,7 @@ export function FeaturedGameSlot({
       clearInterval(interval);
       appState.remove();
     };
-  }, [gameKey, load, onApplyLive, pollsLive]);
+  }, [gameKey, livePollMs, load, onApplyLive]);
 
   useEffect(
     () => () => {

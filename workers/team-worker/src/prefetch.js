@@ -121,6 +121,14 @@ export function createPrefetcher({ catalog, fetchImpl, globalGate, log, now, sta
     }
   }
 
+  async function returnAttempt(env, row, game, attempt) {
+    try {
+      await teamGate(env, row.team, 'returnPrefetch', game.eventId, attempt);
+    } catch (error) {
+      log('prefetch attempt was not returned', row.key, error instanceof Error ? error.name : 'error');
+    }
+  }
+
   return {
     settings: readPrefetchSettings,
 
@@ -171,6 +179,9 @@ export function createPrefetcher({ catalog, fetchImpl, globalGate, log, now, sta
             sport: row.sport,
             teamKey: row.team,
           });
+          if (started.code !== 'started') {
+            await returnAttempt(env, row, game, claim.attempt);
+          }
           summary.dispatched.push({ attempt: claim.attempt, code: started.code, eventId: game.eventId, team: row.team });
         }
       }

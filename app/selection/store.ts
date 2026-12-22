@@ -7,6 +7,8 @@ import { getInstallTimes } from '../modules/danner-app-update/src';
 import {
   loadSelection,
   SELECTION_KEY,
+  startOverSelection,
+  type LoadedSelection,
   type SelectionStorage,
 } from './migrations.ts';
 import { emptySelection } from './ops.ts';
@@ -55,12 +57,14 @@ export type SelectionStore = {
   apply: (change: SelectionChange) => Promise<boolean>;
   loaded: boolean;
   readOnly: boolean;
-  // Loads again and answers whether the session is still read-only.
-  reload: () => Promise<boolean>;
+  reload: () => Promise<LoadedSelection>;
   selection: SelectionV1;
+  // Replaces an unreadable stored selection with the one on screen and allows saving again. False
+  // when nothing could be saved.
+  startOver: () => Promise<boolean>;
 };
 
-type StoreState = Pick<SelectionStore, 'loaded' | 'readOnly' | 'selection'>;
+type StoreState = LoadedSelection & { loaded: boolean };
 
 export function useSelectionStore(): SelectionStore {
   const [state, setState] = useState<StoreState>(() => ({
@@ -70,10 +74,10 @@ export function useSelectionStore(): SelectionStore {
   }));
   const stateRef = useRef(state);
   stateRef.current = state;
-  const loadingRef = useRef<Promise<boolean> | undefined>(undefined);
+  const loadingRef = useRef<Promise<LoadedSelection> | undefined>(undefined);
   const writesRef = useRef<Promise<unknown>>(Promise.resolve());
 
-  const reload = useCallback((): Promise<boolean> => {
+  const reload = useCallback((): Promise<LoadedSelection> => {
     if (!loadingRef.current) {
       loadingRef.current = loadSelection({
         appVersion: getEmbeddedAppVersion() ?? 'development',
@@ -85,7 +89,7 @@ export function useSelectionStore(): SelectionStore {
         .then((loaded) => {
           stateRef.current = { ...loaded, loaded: true };
           setState(stateRef.current);
-          return loaded.readOnly;
+          return loaded;
         })
         .finally(() => {
           loadingRef.current = undefined;
@@ -127,7 +131,32 @@ export function useSelectionStore(): SelectionStore {
     return write;
   }, []);
 
-  return { apply, loaded: state.loaded, readOnly: state.readOnly, reload, selection: state.selection };
+  const startOver = useCallback((): Promise<boolean> => {
+    const write = writesRef.current.then(async () => {
+      if (!stateRef.current.unreadable) {
+        return !stateRef.current.readOnly;
+      }
+      try {
+        const selection = await startOverSelection(stateRef.current.selection, storage, nowIso());
+        stateRef.current = { loaded: true, readOnly: false, selection };
+        setState(stateRef.current);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+    writesRef.current = write;
+    return write;
+  }, []);
+
+  return {
+    apply,
+    loaded: state.loaded,
+    readOnly: state.readOnly,
+    reload,
+    selection: state.selection,
+    startOver,
+  };
 }
 
 export async function removeSourcesCache(key: TeamKey): Promise<void> {

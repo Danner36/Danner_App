@@ -214,14 +214,126 @@ test('the team needle cannot satisfy the opponent check', () => {
   assert.equal(selection.failure, 'opponent_not_found');
 });
 
-test('a lone needle match is accepted without the opponent unless requireOpponent is true', () => {
+test('a lone link that names nobody is accepted unless requireOpponent is true', () => {
   const links = [link('/mlb/cleveland-guardians-live/1')];
-  const options = { hrefNeedles: ['cleveland-guardians'], opponentName: 'Detroit Tigers' };
+  const options = {
+    hrefNeedles: ['cleveland-guardians'],
+    opponentName: 'Detroit Tigers',
+    otherTeamSlugs: ['boston-red-sox'],
+  };
   assert.equal(selectListingLink(links, options).link?.href, `${LISTING}/mlb/cleveland-guardians-live/1`);
   assert.equal(
     selectListingLink(links, { ...options, requireOpponent: true }).failure,
     'opponent_not_found',
   );
+});
+
+test('a lone link that spells out another team is refused, whatever requireOpponent says', () => {
+  for (const requireOpponent of [true, false, undefined]) {
+    const selection = selectListingLink([link('/mlb/boston-red-sox-cleveland-guardians/1')], {
+      hrefNeedles: ['cleveland-guardians'],
+      opponentName: 'Detroit Tigers',
+      otherTeamSlugs: ['boston-red-sox'],
+      requireOpponent,
+    });
+    assert.equal(selection.failure, 'opponent_not_found');
+  }
+});
+
+// The folders and slugs below are the ones past runs logged for one real listing.
+const SCHOOL_FOLDERS = {
+  football: ['/cfb/', '/ncaaf/'],
+  'mens-basketball': ['/ncaa-men/', '/ncaab/'],
+  'womens-basketball': ['/ncaa-women/', '/ncaab/'],
+};
+
+function schoolOptions(sport, slug, opponentName, extra = {}) {
+  const own = SCHOOL_FOLDERS[sport];
+  return {
+    hrefNeedles: [slug],
+    leagueHints: own,
+    opponentName,
+    otherSportHints: Object.values(SCHOOL_FOLDERS).flat().filter((hint) => !own.includes(hint)),
+    otherTeamSlugs: ['byu-cougars', 'michigan-wolverines', 'north-carolina-central-eagles'],
+    requireOpponent: true,
+    ...extra,
+  };
+}
+
+test('a lone link for the school\'s football game is never taken for a basketball game', () => {
+  const selection = selectListingLink(
+    [link('/cfb/ohio-state-buckeyes-michigan-wolverines/1')],
+    schoolOptions('womens-basketball', 'ohio-state-buckeyes', 'VCU Rams'),
+  );
+  assert.equal(selection.failure, 'link_not_found');
+  assert.equal(selection.otherSport.length, 1);
+});
+
+test('a lone men\'s link is never taken for the women\'s game, not even against the same school', () => {
+  for (const [pathname, opponent] of [
+    ['/ncaa-men/north-carolina-central-eagles-iowa-state-cyclones/1', 'Chicago State Cougars'],
+    ['/ncaa-men/oklahoma-state-cowboys-iowa-state-cyclones/1', 'Oklahoma State Cowgirls'],
+    ['/ncaa-men/jackson-state-tigers-iowa-state-cyclones/1', 'Jackson State Tigers'],
+  ]) {
+    const options = schoolOptions('womens-basketball', 'iowa-state-cyclones', opponent);
+    assert.equal(selectListingLink([link(pathname)], options).failure, 'link_not_found', pathname);
+  }
+});
+
+test('the folder settles a day when both sports play the same school', () => {
+  const links = [
+    link('/ncaa-men/jackson-state-tigers-alcorn-state-braves/1'),
+    link('/ncaa-women/jackson-state-tigers-alcorn-state-braves/2'),
+  ];
+  for (const [sport, id] of [['mens-basketball', 1], ['womens-basketball', 2]]) {
+    const selection = selectListingLink(links, schoolOptions(sport, 'alcorn-state-braves', 'Jackson State Tigers'));
+    assert.match(selection.link?.href ?? '', new RegExp(`/${id}$`), sport);
+  }
+});
+
+test('in a folder both sports share, or one no sport claims, the opponent decides', () => {
+  for (const folder of ['ncaab', 'stream']) {
+    const options = schoolOptions('womens-basketball', 'iowa-state-cyclones', 'Chicago State Cougars');
+    const mens = link(`/${folder}/north-carolina-central-eagles-iowa-state-cyclones/1`);
+    const womens = link(`/${folder}/chicago-state-cougars-iowa-state-cyclones/2`);
+    assert.equal(selectListingLink([mens], options).failure, 'opponent_not_found', folder);
+    assert.equal(selectListingLink([mens, womens], options).link, womens, folder);
+  }
+});
+
+test('an opponent the listing spells its own way still counts as named', () => {
+  for (const [slug, opponentName, pathname, opponentSlugs] of [
+    ['iowa-hawkeyes', 'UConn Huskies', '/ncaa-women/iowa-hawkeyes-connecticut-huskies/1'],
+    ['michigan-wolverines', 'Detroit Mercy Titans', '/ncaa-women/detroit-titans-michigan-wolverines/1'],
+    ['ohio-state-buckeyes', 'Prairie View A&M Panthers', '/ncaa-women/prairie-view-a-and-m-panthers-ohio-state-buckeyes/1'],
+    ['iowa-state-cyclones', "St. John's Red Storm", '/ncaa-women/iowa-state-cyclones-st-johns-red-storm/1'],
+    // ESPN names the women's team; the listing uses the school's catalog name.
+    ['iowa-state-cyclones', 'Wyoming Cowgirls', '/ncaa-women/wyoming-cowboys-iowa-state-cyclones/1', ['wyoming-cowboys']],
+  ]) {
+    const options = schoolOptions('womens-basketball', slug, opponentName, { opponentSlugs });
+    assert.ok(selectListingLink([link(pathname)], options).link, opponentName);
+  }
+});
+
+test('a shared mascot does not make another catalog team the opponent', () => {
+  const selection = selectListingLink(
+    [link('/ncaa-women/byu-cougars-iowa-state-cyclones/1')],
+    schoolOptions('womens-basketball', 'iowa-state-cyclones', 'Chicago State Cougars'),
+  );
+  assert.equal(selection.failure, 'opponent_not_found');
+});
+
+test('a link may match any one alternative needle, and a grouped alternative needs all of its own', () => {
+  const uconn = { hrefNeedles: ['uconn-huskies', 'connecticut-huskies'], opponentName: 'Iowa Hawkeyes', requireOpponent: true };
+  for (const slug of uconn.hrefNeedles) {
+    assert.ok(selectListingLink([link(`/ncaa-women/iowa-hawkeyes-${slug}/1`)], uconn).link, slug);
+  }
+  assert.equal(selectListingLink([link('/ncaa-women/iowa-hawkeyes-washington-huskies/1')], uconn).failure, 'link_not_found');
+
+  const grouped = { hrefNeedles: [['iowa-state-cyclones', 'women']] };
+  assert.ok(selectListingLink([link('/women/iowa-state-cyclones/1')], grouped).link);
+  assert.equal(selectListingLink([link('/men/iowa-state-cyclones/1')], grouped).failure, 'link_not_found');
+  assert.equal(selectListingLink([link('/women/drake-bulldogs/1')], grouped).failure, 'link_not_found');
 });
 
 test('the opponent narrows several needle matches by default', () => {

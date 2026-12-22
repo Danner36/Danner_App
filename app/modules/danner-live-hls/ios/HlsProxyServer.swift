@@ -114,11 +114,14 @@ final class HlsProxyServer {
 
   func status() -> [String: Any] {
     return queue.sync { () -> [String: Any] in
-      guard let current = self.active, self.listener != nil, self.listenerReady else {
+      guard let current = self.active, self.listener != nil else {
         return ["running": false]
       }
+      // A listener open on every interface stays ready after the phone joins another network,
+      // and from then on no TV can reach the address its origin names.
+      let reachable = HlsProxyServer.lanIPv4().map { "http://\($0):\(current.port)" }
       return [
-        "running": true,
+        "running": self.listenerReady && reachable == current.origin,
         "origin": current.origin,
         "port": current.port,
         "token": current.routes.signer.token,

@@ -561,6 +561,32 @@ test('get-video: MLB uses the 180-minute grace and statsapi team ids', async () 
   assert.match(w.callsTo('statsapi')[0].url, /schedule\?gamePk=777/);
 });
 
+test('get-video: an MLB makeup game is judged by the row being played, not the postponed one', async () => {
+  const postponed = statsapiSchedule({
+    abstract: 'Final',
+    detailed: 'Postponed',
+    gameDate: '2026-11-07T18:00:00Z',
+    officialDate: '2026-11-07',
+  });
+  const withMakeup = (makeup) => ({ dates: [...postponed.dates, ...statsapiSchedule(makeup).dates] });
+  for (const [makeup, status] of [
+    [{ abstract: 'Live', detailed: 'In Progress' }, 202],
+    [{}, 202],
+    [{ abstract: 'Final', detailed: 'Final' }, 409],
+    [{ detailed: 'Postponed' }, 409],
+  ]) {
+    const w = world();
+    w.setStatsapi('777', withMakeup(makeup));
+    assert.equal((await w.getVideo({ eventId: '777', team: 'mlb-5' })).status, status, JSON.stringify(makeup));
+  }
+
+  // The ready entry is looked up under the makeup's own date.
+  const ready = world();
+  ready.setStatsapi('777', withMakeup({ abstract: 'Live', detailed: 'In Progress' }));
+  ready.setStreams('mlb', { '5.json': streamsDocument([pipelineEntry({ eventId: '777' })]) });
+  assert.equal((await bodyOf(await ready.getVideo({ eventId: '777', team: 'mlb-5' }))).code, 'video_ready');
+});
+
 test('get-video: a Live game passes past the grace; finished and interrupted games do not', async () => {
   const beyond = START_MS + 10 * 60 * MINUTE;
   const live = world({ now: beyond });
@@ -717,14 +743,30 @@ test('get-video: the per-game cap answers 429 game_limit', async () => {
   const w = world();
   w.env.GAME_DISPATCH_MAX = 2;
   w.env.COOLDOWN_SECONDS = 0;
-  assert.equal((await w.getVideo({}, { ip: freshIp() })).status, 202);
-  w.clock.now += 1;
-  assert.equal((await w.getVideo({}, { ip: freshIp() })).status, 202);
-  w.clock.now += 1;
+  for (const runId of [1, 2]) {
+    assert.equal((await bodyOf(await w.getVideo({}, { ip: freshIp() }))).code, 'started');
+    await w.signed('/run-status', { code: 'no_video', eventId: '401', runId, team: 'nfl-17' }, STATUS_KEY);
+    w.clock.now += 1000;
+  }
   const limited = await w.getVideo({}, { ip: freshIp() });
   assert.equal(limited.status, 429);
   assert.equal((await bodyOf(limited)).code, 'game_limit');
-  assert.ok(limited.headers.get('Retry-After'));
+  assert.equal(limited.headers.get('Retry-After'), '3599');
+});
+
+test('get-video: with two runs of a game still unreported, a third press waits on them', async () => {
+  const w = world();
+  for (const code of ['started', 'started']) {
+    assert.equal((await bodyOf(await w.getVideo({}, { ip: freshIp() }))).code, code);
+    w.clock.now += 3 * MINUTE;
+  }
+  const held = await w.getVideo({}, { ip: freshIp() });
+  assert.equal(held.status, 202);
+  assert.equal((await bodyOf(held)).code, 'in_progress');
+  assert.equal(w.dispatches.length, 2, 'a third dispatch would cancel the pending run');
+
+  await w.signed('/run-status', { code: 'no_video', eventId: '401', runId: 1, team: 'nfl-17' }, STATUS_KEY);
+  assert.equal((await bodyOf(await w.getVideo({}, { ip: freshIp() }))).code, 'started');
 });
 
 test('get-video: the in-flight cap and the global hourly cap answer 503 busy', async () => {

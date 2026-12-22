@@ -13,7 +13,11 @@ import type {
   TeamRecord,
   TeamSnapshot,
 } from './types.ts';
-import { gameInterruption, isCompletedGame } from './videoWindow.ts';
+import {
+  gameInterruption,
+  isCompletedGame,
+  playbackBlocked,
+} from './videoWindow.ts';
 
 export type FeaturedOptions = {
   conference?: string;
@@ -119,11 +123,14 @@ export function snapshotFromGames(
   if (perGameCards) {
     featuredGames = [...liveGames, ...todayGames, ...todayFinals];
   } else {
+    // A called-off game takes the card only when nothing else was or will be played today; the
+    // schedule still lists it.
     const featured =
       liveGames.find((game) => game.officialDate === todayOfficial) ??
       liveGames[0] ??
-      todayGames[0] ??
-      todayFinals.at(-1);
+      todayGames.find((game) => !playbackBlocked(game)) ??
+      todayFinals.at(-1) ??
+      todayGames[0];
     featuredGames = featured ? [featured] : [];
   }
 

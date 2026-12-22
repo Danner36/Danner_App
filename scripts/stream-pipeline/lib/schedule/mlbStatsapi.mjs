@@ -47,6 +47,7 @@ function gameFromMlb(game, teamId, scheduleDate, timeZone) {
     officialDate: isDateString(game.officialDate)
       ? game.officialDate
       : officialDateInZone(new Date(game.gameDate), timeZone),
+    opponentId: opponent.team.id,
     opponentName: opponent.team.name,
     ...(isResumedGame(game, scheduleDate) ? { resumed: true } : {}),
     status: game.status?.detailedState ?? 'Scheduled',

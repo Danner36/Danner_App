@@ -7,7 +7,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
-import { checkRequest, loadCatalog, streamsPathForKey, validationForTeam } from '../lib/catalog.mjs';
+import { checkRequest, loadCatalog, opponentSlugs, streamsPathForKey, validationForTeam } from '../lib/catalog.mjs';
 import { writeCatalog } from './fixtures.mjs';
 
 const run = promisify(execFile);
@@ -51,6 +51,48 @@ for (const [name, request, code] of REJECTED) {
     });
   });
 }
+
+function catalogOf(entries) {
+  return { teams: new Map(entries.map((entry) => [entry.key, entry])) };
+}
+
+test('the opponent is found by id and every other team of the league is listed apart', () => {
+  const catalog = catalogOf([
+    { espnId: '66', hrefNeedles: ['iowa-state-cyclones'], key: 'ncaa-66' },
+    { espnId: '2751', hrefNeedles: ['wyoming-cowboys'], key: 'ncaa-2751' },
+    { espnId: '252', hrefNeedles: ['byu-cougars'], key: 'ncaa-252' },
+    { espnId: '17', hrefNeedles: ['new-england-patriots'], key: 'nfl-17' },
+  ]);
+  const team = { hrefNeedles: ['iowa-state-cyclones'], key: 'ncaa-66', league: 'ncaa', schedule: { provider: 'espn' } };
+  assert.deepEqual(opponentSlugs(catalog, team, { opponentId: 2751, opponentName: 'Wyoming Cowgirls' }), {
+    opponentSlugs: ['wyoming-cowboys'],
+    otherTeamSlugs: ['byu-cougars'],
+  });
+  assert.deepEqual(opponentSlugs(catalog, team, { opponentId: 999, opponentName: 'Grand Valley State Lakers' }), {
+    opponentSlugs: [],
+    otherTeamSlugs: ['wyoming-cowboys', 'byu-cougars'],
+  });
+  assert.deepEqual(opponentSlugs(undefined, team, {}), { opponentSlugs: [], otherTeamSlugs: [] });
+});
+
+test('an MLB opponent is found by its statsapi id, not the ESPN one', () => {
+  const catalog = catalogOf([
+    { espnId: '5', hrefNeedles: ['cleveland-guardians'], key: 'mlb-5', statsapi: { teamId: 114 } },
+    { espnId: '6', hrefNeedles: ['detroit-tigers'], key: 'mlb-6', statsapi: { teamId: 116 } },
+    { espnId: '116', hrefNeedles: ['boston-red-sox'], key: 'mlb-116', statsapi: { teamId: 111 } },
+  ]);
+  const team = { hrefNeedles: ['cleveland-guardians'], key: 'mlb-5', league: 'mlb', schedule: { provider: 'mlb-statsapi' } };
+  assert.deepEqual(opponentSlugs(catalog, team, { opponentId: 116 }).opponentSlugs, ['detroit-tigers']);
+});
+
+test('two catalog entries of one school never count as another team', () => {
+  const catalog = catalogOf([
+    { espnId: '2341', hrefNeedles: ['long-island-university-sharks'], key: 'ncaa-2341' },
+    { espnId: '112358', hrefNeedles: ['long-island-university-sharks'], key: 'ncaa-112358' },
+  ]);
+  const team = { hrefNeedles: ['long-island-university-sharks'], key: 'ncaa-2341', league: 'ncaa', schedule: { provider: 'espn' } };
+  assert.deepEqual(opponentSlugs(catalog, team, {}).otherTeamSlugs, []);
+});
 
 test('a catalog that cannot be read rejects every key', async () => {
   const checked = await checkRequest({ team: 'mlb-5' }, path.join(os.tmpdir(), 'no-such-catalog-dir'));

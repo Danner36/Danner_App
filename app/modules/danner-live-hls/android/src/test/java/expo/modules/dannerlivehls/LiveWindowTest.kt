@@ -4,6 +4,7 @@ import java.net.URL
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -15,9 +16,19 @@ class LiveWindowTest {
     for (n in first until first + count) append("#EXTINF:4.000000,\nseg$n.txt\n")
   }
 
-  private fun LiveWindow.read(first: Long, now: Long, missing: Set<Long> = emptySet()) {
+  /** One poll the way [LiveFeed] runs it, with [fetchMs] spent downloading each segment. */
+  private fun LiveWindow.read(
+    first: Long,
+    now: Long,
+    missing: Set<Long> = emptySet(),
+    fetchMs: Long = 0,
+  ) {
     merge(parseLivePlaylist(body(first), base)!!, now)
-    publish(now) { url -> missing.none { url.endsWith("/seg$it.txt") } }
+    var clock = now
+    for (url in pendingUrls) {
+      clock += fetchMs
+      if (!settle(url, missing.none { url.endsWith("/seg$it.txt") }, clock)) return
+    }
   }
 
   private fun LiveWindow.listed() = render { it.substringAfterLast('/') }.lines()
@@ -59,6 +70,21 @@ class LiveWindowTest {
     assertEquals(1, window.render { it }.lines().count { it == "#EXT-X-DISCONTINUITY" })
   }
 
+  @Test fun listsEverySegmentOfASlowDownload() {
+    val window = LiveWindow()
+    window.read(10, 0, fetchMs = 11_000)
+    assertEquals(listOf(10L, 11L, 12L), window.listed())
+    assertFalse(window.render { it }.contains("DISCONTINUITY"))
+  }
+
+  @Test fun givingUpOnOneSegmentKeepsTheOnesBehindIt() {
+    val window = LiveWindow()
+    window.read(10, 0, missing = setOf(10))
+    assertEquals(emptyList<Long>(), window.listed())
+    window.read(10, 11_000, missing = setOf(10))
+    assertEquals(listOf(11L, 12L), window.listed())
+  }
+
   @Test fun countsDiscontinuitiesThatLeaveTheWindow() {
     val window = LiveWindow()
     window.read(10, 0)
@@ -90,8 +116,26 @@ class LiveWindowTest {
   }
 
   @Test fun passesThroughPlaylistsItCannotRenumber() {
-    for (tag in listOf("#EXT-X-ENDLIST", "#EXT-X-MAP:URI=\"i.mp4\"", "#EXT-X-KEY:METHOD=AES-128,URI=\"k\"")) {
+    for (tag in listOf("#EXT-X-PLAYLIST-TYPE:VOD", "#EXT-X-MAP:URI=\"i.mp4\"", "#EXT-X-KEY:METHOD=AES-128,URI=\"k\"")) {
       assertNull(parseLivePlaylist(body(1) + tag + "\n", base))
     }
+  }
+
+  @Test fun endsOnlyAfterTheProviderKeepsSayingSo() {
+    val ended = parseLivePlaylist(body(10) + "#EXT-X-ENDLIST\n", base)!!
+    assertTrue(ended.ended)
+    val window = LiveWindow()
+    window.read(10, 0)
+    window.merge(ended, 5_000)
+    assertFalse(window.end(5_000))
+    window.read(11, 8_000)
+    assertFalse("the game went on", window.end(21_000))
+    assertFalse(window.render { it }.contains("ENDLIST"))
+    assertTrue(window.end(29_000))
+    assertTrue(window.render { it }.endsWith("seg13.txt\n#EXT-X-ENDLIST\n"))
+  }
+
+  @Test fun anEmptyListIsAFailedRead() {
+    assertThrows(UpstreamException::class.java) { parseLivePlaylist(body(1, count = 0), base) }
   }
 }

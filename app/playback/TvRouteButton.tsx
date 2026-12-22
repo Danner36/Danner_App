@@ -143,6 +143,12 @@ export function TvRouteButton({
     setBusy(false);
     return () => {
       generation.current += 1;
+      // The relay outlives this control otherwise, and with it the foreground service. A
+      // newer player's relay has another token and is left alone.
+      const current = activeRef.current;
+      if (current) {
+        void stopRelayIfCurrent(current.relay.token);
+      }
     };
   }, [pageUrl]);
 
@@ -218,7 +224,8 @@ export function TvRouteButton({
   /**
    * Starts a new relay for the page's current stream. The new URL changes the Cast load
    * key, so a connected receiver loads it without the dialog. A failed start drops the
-   * old relay only when it has stopped serving too.
+   * old relay only when it has stopped serving too. A relay on an address the phone no
+   * longer has counts as stopped, but still holds its service until it is told to stop.
    */
   const restartRelay = async (current: ActiveRelay, stale: () => boolean) => {
     const restarted = await startRelay(
@@ -235,6 +242,7 @@ export function TvRouteButton({
     }
     if (!relayStillServing(after, current.relay.token)) {
       setActiveRelay(undefined);
+      void stopRelayIfCurrent(current.relay.token);
     }
   };
 
@@ -287,6 +295,7 @@ export function TvRouteButton({
         setActiveRelay(undefined);
         receiverState.current = 'none';
         onPhoneHeldRef.current?.(false);
+        void stopRelayIfCurrent(current.relay.token);
         return;
       }
       console.log(`[DannerCast] relay ${current.relay.mediaUrl} stopped while inactive, restarting`);

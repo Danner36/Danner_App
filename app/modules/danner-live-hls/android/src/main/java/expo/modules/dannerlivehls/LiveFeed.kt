@@ -28,7 +28,7 @@ internal class LiveFeed(
 
   fun start() {
     synchronized(monitor) {
-      if (worker == null && !passthrough) {
+      if (worker == null && !passthrough && !window.ended) {
         worker = Thread({ follow() }, "danner-relay-live").apply {
           isDaemon = true
           start()
@@ -71,14 +71,16 @@ internal class LiveFeed(
             variant = resolveVariant()
           }
           val live = variant?.let { url -> fetch(url).let { parseLivePlaylist(it.body, it.finalUrl) } }
-          if (live == null) {
-            synchronized(monitor) {
-              passthrough = true
-              monitor.notifyAll()
-            }
+          if ((live == null || live.ended) && passThrough()) {
             return
           }
+          if (live == null) {
+            throw UpstreamException("the source is not a plain live playlist")
+          }
           advance(live)
+          if (live.ended && synchronized(monitor) { window.end(SystemClock.elapsedRealtime()) }) {
+            return
+          }
         } catch (error: Exception) {
           Log.w(RELAY_TAG, "live feed read failed: ${error.message}")
           variant = null
@@ -90,10 +92,22 @@ internal class LiveFeed(
       Log.w(RELAY_TAG, "live feed stopped: $error")
     } finally {
       synchronized(monitor) {
-        window.clear()
+        if (!window.ended) {
+          window.clear()
+        }
         worker = null
       }
     }
+  }
+
+  /**
+   * Hands the stream over to be forwarded as it is, unless segments are already listed: the
+   * TV follows this feed's numbering by then, and the provider's would move it backwards.
+   */
+  private fun passThrough(): Boolean = synchronized(monitor) {
+    passthrough = window.publishedCount == 0
+    monitor.notifyAll()
+    passthrough
   }
 
   private fun advance(live: LivePlaylist) {
@@ -105,11 +119,10 @@ internal class LiveFeed(
     // Downloads happen outside the lock, so the receiver's reads never wait on them.
     for (url in waiting) {
       val ready = obtain(url)
-      synchronized(monitor) {
-        window.publish(SystemClock.elapsedRealtime()) { it == url && ready }
-        monitor.notifyAll()
+      val settled = synchronized(monitor) {
+        window.settle(url, ready, SystemClock.elapsedRealtime()).also { monitor.notifyAll() }
       }
-      if (!ready) {
+      if (!settled) {
         return
       }
     }

@@ -17,7 +17,7 @@ Each sport requests its preseason, regular-season, and postseason lists from `te
 
 Each game today gets its own featured card naming the sport: Live games first, then today's games that have not finished, then today's finals, each group in start order. Each card has its own countdown, five-second poll, streams and Get video session, and only one stream or Listen plays at a time. Games on later days stay in the schedule, which labels each row with its sport.
 
-A compact regular-season record per sport sits under the title. Each stays `0–0` until that sport has a regular-season Final. Preseason and postseason do not change those numbers. A sport whose ESPN request fails keeps its previous games, record, and status while the other sports update.
+A compact regular-season record per sport sits under the title. Each stays `0–0` until that sport has a regular-season Final. Preseason and postseason do not change those numbers, except the FCS playoffs: ESPN splits their rounds between the regular-season and postseason lists, and every round counts, as in ESPN's own record. A sport whose ESPN request fails keeps its previous games, record, and status while the other sports update.
 
 Official dates are the America/New_York calendar date of the start. A neutral-site game reads `vs` the opponent without a home or away label. A `Time TBA` game is an all-day game on its official date.
 

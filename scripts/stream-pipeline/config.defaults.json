@@ -10,7 +10,14 @@
   "matching": {
     "leagues": {
       "mlb": { "leagueHints": ["/mlb/"] },
-      "nfl": { "leagueHints": ["/nfl/"] }
+      "nfl": { "leagueHints": ["/nfl/"] },
+      "ncaa": {
+        "sports": {
+          "football": { "leagueHints": ["/cfb/", "/ncaaf/"] },
+          "mens-basketball": { "leagueHints": ["/ncaa-men/", "/ncaab/"] },
+          "womens-basketball": { "leagueHints": ["/ncaa-women/", "/ncaab/"] }
+        }
+      }
     },
     "defaultLeagueHints": ["/stream/"]
   }

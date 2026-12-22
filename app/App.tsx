@@ -5,6 +5,7 @@ import { StatusBar } from 'expo-status-bar';
 import {
   SafeAreaProvider,
   SafeAreaView,
+  type Edge,
 } from 'react-native-safe-area-context';
 import { HubScreen } from './hub/HubScreen';
 import type { TeamKey } from './leagues/types.ts';
@@ -25,6 +26,11 @@ type Route =
   | { name: 'picker'; start?: PickerStart }
   | { name: 'tv-location' }
   | { name: 'youtube' };
+
+// The hub places its own grid between the side insets, and the game player covers the full width of
+// a team screen. Every other screen stays clear of a side navigation bar or camera cutout.
+const FULL_WIDTH_EDGES: Edge[] = ['top', 'bottom'];
+const INSET_EDGES: Edge[] = ['top', 'bottom', 'left', 'right'];
 
 export default function App() {
   const store = useSelectionStore();
@@ -48,10 +54,15 @@ export default function App() {
   const tile =
     route.name === 'team' ? findTile(store.selection, route.tileKey) : undefined;
 
+  const fullWidth = route.name === 'hub' || route.name === 'team';
+
   return (
     <SafeAreaProvider>
       <StatusBar style="dark" />
-      <SafeAreaView edges={['top', 'bottom']} style={styles.systemSafeArea}>
+      <SafeAreaView
+        edges={fullWidth ? FULL_WIDTH_EDGES : INSET_EDGES}
+        style={styles.systemSafeArea}
+      >
         {!store.loaded ? null : tile ? (
           <TeamScreen key={tile.key} onBack={openHub} tile={tile} />
         ) : route.name === 'tv-location' ? (
@@ -76,6 +87,7 @@ export default function App() {
             onOpenTeam={(tileKey) => setRoute({ name: 'team', tileKey })}
             onOpenTvLocation={() => setRoute({ name: 'tv-location' })}
             onOpenYouTube={() => setRoute({ name: 'youtube' })}
+            onStartOver={store.startOver}
             onTileRemoved={clearTileData}
             readOnly={store.readOnly}
             retryLoad={store.reload}

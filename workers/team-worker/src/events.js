@@ -38,11 +38,15 @@ function normalizedEspn(summary) {
   };
 }
 
+// A postponed or suspended game keeps its gamePk, so statsapi lists it on both days with the first
+// day's row first. The uninterrupted row is the one being played, as in the pipeline.
 function normalizedStatsapi(schedule) {
   if (!Array.isArray(schedule?.dates)) {
     return undefined;
   }
-  const game = schedule.dates.flatMap((date) => date?.games ?? [])[0];
+  const rows = schedule.dates.flatMap((date) => date?.games ?? []);
+  const game =
+    rows.find((row) => row?.status && !INTERRUPTED_STATUS.test(String(row.status.detailedState ?? ''))) ?? rows[0];
   if (!game) {
     return { missing: true };
   }

@@ -25,6 +25,15 @@ internal object LanAddresses {
     return activeNetworkAddress(context) ?: interfaceAddress()
   }
 
+  /** True while the phone still has [address]; it changes when the phone joins another network. */
+  fun holds(address: Inet4Address): Boolean {
+    return try {
+      NetworkInterface.getByInetAddress(address) != null
+    } catch (_: Exception) {
+      true
+    }
+  }
+
   private fun activeNetworkAddress(context: Context): Inet4Address? {
     return try {
       val connectivity = context.getSystemService(ConnectivityManager::class.java) ?: return null

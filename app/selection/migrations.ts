@@ -14,6 +14,8 @@ import {
 import type { ModuleKey, SelectionV1, Tile } from './types.ts';
 
 export const SELECTION_KEY = 'danner.selection.v1';
+// Holds the stored value that starting over replaced.
+export const UNREADABLE_SELECTION_KEY = 'danner.selection.unreadable.v1';
 export const SELECTION_SCHEMA = 1;
 
 const TEAM_KEY_PATTERN = /^[a-z]{2,8}-\d{1,8}$/;
@@ -51,6 +53,9 @@ export type LoadOptions = {
 export type LoadedSelection = {
   readOnly: boolean;
   selection: SelectionV1;
+  // The stored value itself is damaged, so loading it again cannot help. Not set for a storage
+  // failure or a newer schema.
+  unreadable?: boolean;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -174,6 +179,10 @@ function readOnlyEmpty(now: string): LoadedSelection {
   };
 }
 
+function unreadable(loaded: LoadedSelection): LoadedSelection {
+  return { ...loaded, unreadable: true };
+}
+
 function parseJson(text: string): unknown {
   try {
     return JSON.parse(text);
@@ -227,7 +236,7 @@ async function storeWithModules(
 async function fromStored(text: string, options: LoadOptions): Promise<LoadedSelection> {
   const document = parseJson(text);
   if (!isRecord(document) || typeof document.schema !== 'number') {
-    return readOnlyEmpty(options.now());
+    return unreadable(readOnlyEmpty(options.now()));
   }
 
   if (document.schema > SELECTION_SCHEMA) {
@@ -240,21 +249,21 @@ async function fromStored(text: string, options: LoadOptions): Promise<LoadedSel
     try {
       migrated = runMigrations(document, options.migrations ?? SELECTION_MIGRATIONS);
     } catch {
-      return readOnlyEmpty(options.now());
+      return unreadable(readOnlyEmpty(options.now()));
     }
     const parsed = parseSelectionDocument(migrated);
     if (!parsed || !parsed.complete) {
-      return readOnlyEmpty(options.now());
+      return unreadable(readOnlyEmpty(options.now()));
     }
     return storeWithModules(parsed.selection, options);
   }
 
   const parsed = parseSelectionDocument(document);
   if (!parsed) {
-    return readOnlyEmpty(options.now());
+    return unreadable(readOnlyEmpty(options.now()));
   }
   if (!parsed.complete) {
-    return readOnlySelection(parsed.selection);
+    return unreadable(readOnlySelection(parsed.selection));
   }
   return parsed.selection.modules
     ? { readOnly: false, selection: parsed.selection }
@@ -325,4 +334,20 @@ export async function loadSelection(options: LoadOptions): Promise<LoadedSelecti
     return { readOnly: false, selection: emptySelection(options.now()) };
   }
   return firstLaunch(options);
+}
+
+// Replaces an unreadable document with the selection the hub could still show. The stored value is
+// copied first, so a failed copy replaces nothing.
+export async function startOverSelection(
+  shown: SelectionV1,
+  storage: SelectionStorage,
+  now: string,
+): Promise<SelectionV1> {
+  const stored = new Map(await storage.multiGet([SELECTION_KEY])).get(SELECTION_KEY) ?? null;
+  if (stored !== null) {
+    await storage.setItem(UNREADABLE_SELECTION_KEY, stored);
+  }
+  const selection: SelectionV1 = { ...shown, updatedAt: now };
+  await storage.setItem(SELECTION_KEY, JSON.stringify(selection));
+  return selection;
 }

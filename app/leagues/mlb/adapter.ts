@@ -110,6 +110,37 @@ async function fetchMlbSchedule(
   return { adapter: 'mlb', answered: true, complete: true, games, record };
 }
 
+type EspnStart = { id: string; startMs: number };
+
+function closestStart(
+  starts: readonly EspnStart[],
+  startMs: number,
+): EspnStart | undefined {
+  let best: { diff: number; start: EspnStart } | undefined;
+  for (const start of starts) {
+    const diff = Math.abs(start.startMs - startMs);
+    if (!best || diff < best.diff) {
+      best = { diff, start };
+    }
+  }
+  return best && best.diff <= START_TIME_TOLERANCE_MS ? best.start : undefined;
+}
+
+// A game without a start time carries a placeholder, and for game 2 of a traditional doubleheader
+// that is five minutes after game 1's start. Its number is its place in the day's order instead.
+// Two games that are both number 1, as on a spring split-squad day, cannot be told apart.
+function startByNumber(
+  starts: readonly EspnStart[],
+  gameNumber: number,
+): EspnStart | undefined {
+  if (gameNumber === 1 && starts.length > 1) {
+    return undefined;
+  }
+  return [...starts].sort((first, second) => first.startMs - second.startMs)[
+    gameNumber - 1
+  ];
+}
+
 // The ESPN event for this team on that date whose start time is closest to MLB's, so each game of
 // a doubleheader keeps its own prediction. Keyed by the game key, because a postponed game keeps
 // its gamePk on a new date.
@@ -124,8 +155,7 @@ async function findEspnEventId(
   const document = (await fetchEspnJson(
     `${ESPN_SCOREBOARD_URL}?dates=${game.officialDate.replace(/-/g, '')}`,
   )) as { events?: unknown[] } | null;
-  const startMs = new Date(game.gameDate).getTime();
-  let best: { diff: number; id: string } | undefined;
+  const starts: EspnStart[] = [];
   for (const entry of document?.events ?? []) {
     const event = entry as {
       competitions?: Array<{ competitors?: Array<{ team?: { id?: unknown } }> }>;
@@ -135,19 +165,19 @@ async function findEspnEventId(
     const playsTeam = event.competitions?.[0]?.competitors?.some(
       (competitor) => String(competitor.team?.id) === team.espnId,
     );
-    if (!playsTeam || typeof event.id !== 'string') {
-      continue;
-    }
-    const diff = Math.abs(new Date(String(event.date)).getTime() - startMs);
-    if (Number.isFinite(diff) && (!best || diff < best.diff)) {
-      best = { diff, id: event.id };
+    const startMs = new Date(String(event.date)).getTime();
+    if (playsTeam && typeof event.id === 'string' && Number.isFinite(startMs)) {
+      starts.push({ id: event.id, startMs });
     }
   }
-  if (!best || best.diff > START_TIME_TOLERANCE_MS) {
+  const found = game.timeValid
+    ? closestStart(starts, new Date(game.gameDate).getTime())
+    : startByNumber(starts, game.gameNumber);
+  if (!found) {
     return undefined;
   }
-  espnEventIds.set(game.key, best.id);
-  return best.id;
+  espnEventIds.set(game.key, found.id);
+  return found.id;
 }
 
 export const MLB_ADAPTER: LeagueAdapter = {

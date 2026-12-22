@@ -650,7 +650,7 @@ Pro entries have no `sports` or `conference`. `retiredSports` (schools only, pre
 
 Builder (`scripts/team-catalog/build.mjs`, in Actions, because this sandbox cannot reach ESPN):
 - Calls ESPN `site.api.espn.com/apis/site/v2/sports/<sitePath>/teams?limit=1000` and reads `sports[0].leagues[0].teams[].team` (shape from third-party documentation, confirmed by the probe). Field mapping: `name` ← `displayName`, `nickname` ← `name` (the mascot; ESPN's own `nickname` is often the school short name), `location` ← `location`, `abbreviation` ← `abbreviation`, `color` and `alternateColor` ← `'#' + value` (ESPN sends hex without `#`; confirmed by the probe), `logo` ← the first `logos[]` entry whose `rel` has `default` and not `dark`. `isAllStar === true` entries are skipped.
-- The default `hrefNeedles` is `slugifyName(name)` (`scripts/guardians-stream-pipeline/lib/extractGooz.mjs:397-405`), which reproduces today's three needles.
+- `hrefNeedles` lists alternative spellings of the team in a listing link, any one of which matches. The default is `slugifyName(name)` (`scripts/guardians-stream-pipeline/lib/extractGooz.mjs:397-405`), which reproduces today's three needles; a name with `&` also gets the spelling that writes it out (`texas-a-and-m-aggies`), and `overrides.json` holds the spellings no rule gives.
 - Schools: merges the three college lists by ESPN id (one id across sports, `Docs/Production/Cyclones.md:120-126`). `sports` lists the lists the school appears in. The probe chooses the D-I filter and the `conference` path. A school ESPN lists under different ids per sport (real cases: Long Island University, West Florida) appears twice until an `overrides.json` `hidden` hides one, reviewed at the first catalog commit.
 - MLB: joins statsapi `/api/v1/teams?sportId=1` by normalized full name and sets `statsapi.teamId` and `leagueId`. Any MLB team without a match fails the build.
 - Append-only allowlist: a team or sport that disappears from ESPN (`isActive === false`, relocation, a D-I change, a list glitch) is kept with `retired: true`. Retired entries and sports are not pickable but stay valid for the Worker, the pipeline and streams files. Only `remove` in `overrides.json` deletes an entry.
@@ -700,7 +700,10 @@ Each team has one file at `streams/<league>/<espnId>.json`; one school file cove
               "primary": { "navigationTimeoutSeconds": 90 },
               "backup":  { "navigationTimeoutSeconds": 30, "timeoutSeconds": 120 },
               "extractDeadlineSeconds": 600 },
-  "matching": { "leagues": { "mlb": { "leagueHints": ["/mlb/"] }, "nfl": { "leagueHints": ["/nfl/"] } },
+  "matching": { "leagues": { "mlb": { "leagueHints": ["/mlb/"] }, "nfl": { "leagueHints": ["/nfl/"] },
+                "ncaa": { "sports": { "football": { "leagueHints": ["/cfb/", "/ncaaf/"] },
+                                      "mens-basketball": { "leagueHints": ["/ncaa-men/", "/ncaab/"] },
+                                      "womens-basketball": { "leagueHints": ["/ncaa-women/", "/ncaab/"] } } } },
                 "defaultLeagueHints": ["/stream/"] } }
 ```
 
@@ -713,12 +716,12 @@ These values reproduce today's per-team settings (`config.example.json`, `config
     { "label": "backup-1", "baseUrl": "<paste listing URL 2>", "timeoutSeconds": 120 },
     { "label": "backup-2", "baseUrl": "<paste listing URL 3>",
       "matching": { "teams": { "nfl-17": { "hrefNeedles": ["<slug used by this site>"] } } } } ],
-  "matching": { "leagues": { "ncaa": { "requireOpponent": false } },
-                "teams": { "ncaa-66/womens-basketball": { "hrefNeedles": ["<slug>"] } } } }
+  "matching": { "teams": { "ncaa-66/womens-basketball": { "hrefNeedles": ["<slug>"] } } } }
 ```
 
 - Source 1 runs as today: 90 s navigation timeout and no per-source cap below the overall limit, unless its own `timeoutSeconds` is set. It is always capped at `extractDeadlineSeconds` minus 45 s, so a hung page cannot hold the job. Backups use the `backup` timing, and each backup's budget is clamped to the time left before `extractDeadlineSeconds` minus 45 s.
-- Needle precedence: the source's `matching.teams["<key>/<sport>"]`, then the source's `matching.teams["<key>"]`, then the same two in the global `matching`, then the catalog `hrefNeedles`.
+- Needle precedence: the source's `matching.teams["<key>/<sport>"]`, then the source's `matching.teams["<key>"]`, then the same two in the global `matching`, then the catalog `hrefNeedles`. A rule's needles must all appear in the link; the catalog's are alternatives.
+- One school's sports share a slug, so a school link must always name the opponent, which no config value waives, and a link in a folder of the school's other sports is never used. For any team, a link that spells out another catalog team and not the opponent is refused.
 - `leagueHints` replace the fixed `/mlb/`, `/nfl/`, `/stream/` score bonus (`lib/extractGooz.mjs:745-751`).
 - `run.mjs --check-config` rules: `schemaVersion` is 2; 1 to 5 sources (O9); each `baseUrl` is http(s), and no two share origin plus path; `label` matches `^[a-z0-9-]{1,24}$` (no dots, so it can never be a host); `timeoutSeconds` 30-300; `navigationTimeoutSeconds` 15-120; `extractDeadlineSeconds` 120-660; `leadMinutes` 5-60; grace 60-360; 60 s setup + `extractDeadlineSeconds` + 45 s publish must stay within the phone's 900 s; `matching.teams` keys exist in the catalog; needles match `^[a-z0-9-]{2,60}$`. Every message is free of values and names "source 2", never a URL or host. An empty or missing secret fails the run; there is no fallback to an example file (today's fallback is at `cyclones-stream-pipeline.yml:55-57`).
 
@@ -880,7 +883,7 @@ The phone shows that the search is moving, in plain words, so a long wait never 
 | `[vars]` limit | Default (O8) | Keyed by |
 |---|---|---|
 | `COOLDOWN_SECONDS` | 180 | team + event (dedupe together with the pipeline's `video_ready` exit) |
-| `GAME_DISPATCH_MAX` | 10 | team + event |
+| `GAME_DISPATCH_MAX` | 10; at the cap, one more an hour after the last counted run. Prefetch runs are not counted and have their own limit of 4 attempts | team + event |
 | `IP_TEAM_DISPATCH_PER_10_MIN` | 3 (today's count, `index.js:1-2`, no longer shared across teams) | IP + team (all sports of a school together) |
 | `IP_DISPATCH_PER_HOUR` | 20 | IP (`rateLimitKey`: IPv4, or IPv6 /64, `index.js:81-93`) |
 | `IP_FAILED_KEY_PER_HOUR` | 10 | IP |
@@ -914,7 +917,7 @@ Items marked * are outside knowledge and do not appear in repo code.
 ### CI and deploy
 
 - `ci.yml` runs on `pull_request`, on `push` to `main` (ignoring `streams/**` and `catalog/**`) and on `workflow_call` with a `ref` input. Jobs: `app` (`npm ci`, `npm run typecheck`, `npm run test:all`, `node ../tests/imports/run.mjs`, which imports every pure module listed under App layout under plain Node); `pipeline` (`TZ` matrix `UTC`, `Pacific/Honolulu`, `America/Chicago`; `npm test` with the extractor injected, no browser); `worker` (`node --test workers/team-worker/test`, gates and routes only); `catalog` (`scripts/team-catalog/validate.mjs`: schema, unique keys, preset guards, overrides resolve, every `streams/**` file parses as v2 and maps to a catalog key); `hygiene` (fails on a tracked `config.json` under `scripts/`, and checks the `stream-pipeline.yml` permission blocks); `ios-build` (macOS, on `workflow_dispatch` and on PRs touching `app/modules/**` or `app/package.json`: `expo prebuild` plus an unsigned `xcodebuild`, O17).
-- `main` has no required status checks (Decided 19). `release.yml` gains job `checks: uses: ./.github/workflows/ci.yml` with the tag ref; `android`, `ios` and `ios-testflight` (Phase 1b, iPhone distribution) get `needs: checks`. `checks` also confirms that `<EXPO_PUBLIC_DANNER_WORKER_URL>/health` answers 200 and that the SHA-256 of `EXPO_PUBLIC_DANNER_APP_KEY` equals `release/app-key.sha256`. `android` verifies the signing certificate. The `release` job's Latest and create steps (`release.yml:220-253`) also creates the release as a draft when the tag's major version is above the latest published one (O20).
+- `main` has no required status checks (Decided 19). `release.yml` gains job `checks: uses: ./.github/workflows/ci.yml` with the tag ref; `android`, `ios` and `ios-testflight` (Phase 1b, iPhone distribution) get `needs: checks`. `checks` also confirms that `<EXPO_PUBLIC_DANNER_WORKER_URL>/health?deep=1` answers 200 with `github` `ok`, so an expired `WORKER_GITHUB_PAT` stops a release, and that the SHA-256 of `EXPO_PUBLIC_DANNER_APP_KEY` equals `release/app-key.sha256`. `android` verifies the signing certificate. The `release` job's Latest and create steps (`release.yml:220-253`) also creates the release as a draft when the tag's major version is above the latest published one (O20).
 - `worker-deploy.yml`: `workflow_dispatch` with inputs `target` (`staging` deploys `--name guardians-get-video-staging`; `production` deploys the real name), `rotate_key` and `rollback`. Job `test` runs the Worker tests; job `deploy` runs `cloudflare/wrangler-action@v3` with `workingDirectory: workers/team-worker` after `npm ci` and an explicit `wranglerVersion` (a 4.x release with `[[ratelimits]]`, pinned in Phase 2b), and sets the Worker secrets `APP_KEY` (from `EXPO_PUBLIC_DANNER_APP_KEY`, refused unless its SHA-256 matches `release/app-key.sha256` or `rotate_key` is set), `RUN_STATUS_KEY`, `RUN_PROGRESS_KEY` and `GITHUB_TOKEN` (from `WORKER_GITHUB_PAT`). `rollback` deploys `workers/guardians-get-video/` with a `deleted_classes` migration for the two gate classes; it exists only until Phase 6 step 8. A `push` trigger on `workers/team-worker/**` and `.github/workflows/worker-deploy.yml` is added in Phase 6 step 8.
 - `worker-health.yml` (from Phase 6 step 8): daily `cron: '41 14 * * *'`; calls `/health?deep=1`, `/catalog` and `/streams?team=mlb-5`, and opens an issue on any failure.
 - Key rotation: a new `EXPO_PUBLIC_DANNER_APP_KEY` and hash ship in a release; the deploy runs with `rotate_key`, and `APP_KEY_PREVIOUS` holds the old key until the owner confirms every family phone has updated (iPhones from the TestFlight tester list in App Store Connect).
