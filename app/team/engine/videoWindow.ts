@@ -5,6 +5,8 @@ const VIDEO_LEAD_TIME_MS = 15 * 60_000;
 const STREAMS_POLL_LEAD_MS = 45 * 60_000;
 // The Worker's window after a start, per league.
 const STREAMS_POLL_GRACE_MS = { default: 240 * 60_000, mlb: 180 * 60_000 };
+const LIVE_POLL_MS = 5_000;
+const UNKNOWN_START_POLL_MS = 30_000;
 
 export function gameInterruption(status: string): GameInterruption | undefined {
   const normalized = status.toLowerCase();
@@ -49,6 +51,26 @@ export function isVideoWindowOpen(game: TeamGame, nowMs: number): boolean {
     (game.timeValid &&
       nowMs >= new Date(game.gameDate).getTime() - VIDEO_LEAD_TIME_MS)
   );
+}
+
+// How often today's card polls the live game; undefined when it does not. The poll also runs once the
+// start time passes, so Live does not wait for the ten-minute schedule refresh. A game without a
+// start time (MLB never sets one for game 2 of a traditional doubleheader) can start at any moment,
+// so it is polled slowly until it is Live.
+export function livePollIntervalMs(
+  game: TeamGame,
+  nowMs: number,
+): number | undefined {
+  if (game.abstractState === 'Live') {
+    return LIVE_POLL_MS;
+  }
+  if (game.abstractState === 'Final' || playbackBlocked(game)) {
+    return undefined;
+  }
+  if (!game.timeValid) {
+    return UNKNOWN_START_POLL_MS;
+  }
+  return nowMs >= new Date(game.gameDate).getTime() ? LIVE_POLL_MS : undefined;
 }
 
 export function recapResult(game: TeamGame): RecapResult {

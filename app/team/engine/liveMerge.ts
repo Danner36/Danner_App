@@ -1,5 +1,6 @@
 import type { BasketballBoardModel } from '../../scoreboards/basketball/types.ts';
 import type { LiveBoard, TeamGame, TeamSnapshot } from './types.ts';
+import { gameInterruption } from './videoWindow.ts';
 
 // The five-second board stays on the card this long after it was applied, while a schedule refresh
 // brings a board without the poll's cells.
@@ -64,6 +65,17 @@ function filledBoard(incoming: LiveBoard, kept: LiveBoard | undefined): LiveBoar
   return incoming;
 }
 
+// MLB lists a called-off game again on its new date under the same key. The new start is another
+// entry, not a schedule that lags behind the poll.
+function isMakeupOf(previousGame: TeamGame, nextGame: TeamGame): boolean {
+  const interruption = gameInterruption(previousGame.status);
+  return (
+    previousGame.gameDate !== nextGame.gameDate &&
+    interruption !== undefined &&
+    interruption !== 'delayed'
+  );
+}
+
 function mergeFeaturedGame(
   previousGame: TeamGame,
   nextGame: TeamGame,
@@ -71,6 +83,9 @@ function mergeFeaturedGame(
   nowMs: number,
   snapshotRequestedAt: number,
 ): TeamGame {
+  if (isMakeupOf(previousGame, nextGame)) {
+    return nextGame;
+  }
   // The five-second poll reports Live and Final before the schedule does; a schedule that lags
   // never moves the card backwards.
   const scheduleLags =

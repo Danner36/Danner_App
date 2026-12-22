@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 import {
   displayPercent,
   fetchEspnWinChance,
 } from '../../app/leagues/espn/winChance.ts';
+import { MLB_ADAPTER } from '../../app/leagues/mlb/adapter.ts';
+import { teamGameFromMlb } from '../../app/leagues/mlb/game.ts';
+import { GUARDIANS_TILE } from '../../app/selection/presets.ts';
 import { gameHasScore } from '../../app/team/engine/scoreHeader.ts';
 
 const PATH = 'basketball/leagues/womens-college-basketball';
@@ -75,6 +79,43 @@ assert.equal(
   (await run({ first: { body: { pageCount: 7 }, status: 200 }, last: 'throw' }, true)).chance,
   undefined,
 );
+
+// Each game of a traditional doubleheader reads its own ESPN event. MLB's start for game 2 is a
+// placeholder five minutes after game 1's.
+{
+  const { espnScoreboard, traditional } = JSON.parse(
+    readFileSync(new URL('../fixtures/mlb-doubleheaders.json', import.meta.url), 'utf8'),
+  );
+  const [first, second] = traditional.map((raw) => teamGameFromMlb(raw, GUARDIANS_TILE.team));
+  assert.equal(second.timeValid, false);
+  const eventFor = async (game, events) => {
+    let eventId;
+    globalThis.fetch = async (url) => {
+      eventId = /\/events\/(\d+)\//.exec(url)?.[1] ?? eventId;
+      const body = url.includes('/scoreboard')
+        ? { events }
+        : { pageCount: 1, ...newest };
+      return { json: async () => body, ok: true, status: 200 };
+    };
+    try {
+      await MLB_ADAPTER.fetchWinChance(game, GUARDIANS_TILE.team, true);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+    return eventId;
+  };
+  const [gameTwo, gameOne] = espnScoreboard.events;
+  // ESPN listing only game 1 leaves game 2 without a number.
+  assert.equal(await eventFor(second, [gameOne]), undefined);
+  assert.equal(await eventFor(first, espnScoreboard.events), gameOne.id);
+  assert.equal(await eventFor(second, espnScoreboard.events), gameTwo.id);
+
+  // A lone game without a start time is that day's event; two games both numbered 1 are not told
+  // apart.
+  const alone = { ...second, gameNumber: 1, key: 'mlb:alone' };
+  assert.equal(await eventFor({ ...alone, key: 'mlb:split-squad' }, espnScoreboard.events), undefined);
+  assert.equal(await eventFor(alone, [gameTwo]), gameTwo.id);
+}
 
 // Shown percentages never claim certainty.
 assert.equal(displayPercent(99.9), 99);

@@ -25,7 +25,7 @@ A postponed or suspended game can appear under each date it was scheduled with o
 
 ## Win chance
 
-MLB games have no ESPN identifier. The adapter finds the ESPN game on ESPN's MLB scoreboard for the official date and takes this team's game whose start is closest to MLB's, within 30 minutes, which keeps each doubleheader game on its own number. The mapping is cached by `TeamGame.key`, so a postponed game that keeps its `gamePk` looks up its new date.
+MLB games have no ESPN identifier. The adapter finds the ESPN game on ESPN's MLB scoreboard for the official date and takes this team's game whose start is closest to MLB's, within 30 minutes, which keeps each doubleheader game on its own number. A game without a start time is matched by `gameNumber` in ESPN's start order, because MLB's placeholder for game 2 of a traditional doubleheader is five minutes after game 1's start and stays after the game begins. The mapping is cached by `TeamGame.key`, so a postponed game that keeps its `gamePk` looks up its new date.
 
 ## Streams
 
