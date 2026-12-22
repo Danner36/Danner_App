@@ -31,6 +31,7 @@ import {
   DESTINATION_STORAGE_KEY,
   TV_LOCATION_READ_FAILED,
   accountControls,
+  mapBesideActions,
   pickerControls,
   resolveTvLocation,
   sameCoordinates,
@@ -42,6 +43,7 @@ import {
 } from './destination';
 import { createGeolocationInjection } from './geolocationInjection';
 import { OfflineUsMap } from './OfflineUsMap';
+import { reopensByItself } from '../webPage/recovery.ts';
 import {
   SIGN_IN_URL,
   SWITCH_ACCOUNT_URL,
@@ -236,6 +238,7 @@ function MapPicker({
   const [draft, setDraft] = useState(destination);
   const [defaultError, setDefaultError] = useState(false);
   const insets = useSafeAreaInsets();
+  const [beside, setBeside] = useState(false);
   const [saving, setSaving] = useState(false);
   const controls = pickerControls(draft, defaultLocation);
 
@@ -273,9 +276,18 @@ function MapPicker({
       visible={visible}
     >
       <View
+        onLayout={(event) => {
+          const { height, width } = event.nativeEvent.layout;
+          setBeside(mapBesideActions(width, height));
+        }}
         style={[
           styles.mapSafeArea,
-          { paddingBottom: insets.bottom, paddingTop: insets.top },
+          {
+            paddingBottom: insets.bottom,
+            paddingLeft: insets.left,
+            paddingRight: insets.right,
+            paddingTop: insets.top,
+          },
         ]}
       >
         <View style={styles.mapHeader}>
@@ -293,42 +305,47 @@ function MapPicker({
           <View style={styles.mapHeaderSpacer} />
         </View>
 
-        <View style={styles.mapContainer}>
-          <OfflineUsMap destination={destination} onChange={setDraft} />
-        </View>
-
-        <View style={styles.mapActions}>
-          <Text style={styles.mapSelectionLabel}>SELECTED AREA</Text>
-          <Text style={styles.mapSelectionName}>
-            {draft ? draft.label : 'Move the map or search for a town'}
-          </Text>
-          {defaultError ? (
-            <Text style={styles.inputError}>The default could not be saved.</Text>
-          ) : null}
-          <View style={styles.mapButtonStack}>
-            <ActionButton
-              busy={saving}
-              disabled={!controls.primaryEnabled}
-              label={controls.primaryLabel}
-              onPress={saveMapLocation}
-            />
-            {defaultLocation && controls.showUseDefault ? (
-              <ActionButton
-                disabled={saving}
-                label={defaultButtonLabel(defaultLocation)}
-                onPress={() => onSave(defaultLocation)}
-                variant="secondary"
-              />
-            ) : null}
-            {controls.showMakeDefault ? (
-              <ActionButton
-                disabled={saving}
-                label="Make this my default"
-                onPress={makeDefault}
-                variant="secondary"
-              />
-            ) : null}
+        <View style={[styles.mapBody, beside && styles.mapBodyBeside]}>
+          <View style={styles.mapContainer}>
+            <OfflineUsMap destination={destination} onChange={setDraft} />
           </View>
+
+          <ScrollView
+            contentContainerStyle={styles.mapActions}
+            style={beside ? styles.mapActionsBeside : styles.mapActionsBelow}
+          >
+            <Text style={styles.mapSelectionLabel}>SELECTED AREA</Text>
+            <Text style={styles.mapSelectionName}>
+              {draft ? draft.label : 'Move the map or search for a town'}
+            </Text>
+            {defaultError ? (
+              <Text style={styles.inputError}>The default could not be saved.</Text>
+            ) : null}
+            <View style={styles.mapButtonStack}>
+              <ActionButton
+                busy={saving}
+                disabled={!controls.primaryEnabled}
+                label={controls.primaryLabel}
+                onPress={saveMapLocation}
+              />
+              {defaultLocation && controls.showUseDefault ? (
+                <ActionButton
+                  disabled={saving}
+                  label={defaultButtonLabel(defaultLocation)}
+                  onPress={() => onSave(defaultLocation)}
+                  variant="secondary"
+                />
+              ) : null}
+              {controls.showMakeDefault ? (
+                <ActionButton
+                  disabled={saving}
+                  label="Make this my default"
+                  onPress={makeDefault}
+                  variant="secondary"
+                />
+              ) : null}
+            </View>
+          </ScrollView>
         </View>
       </View>
     </Modal>
@@ -737,14 +754,42 @@ function YouTubeTvWebView({
   injection,
   onMessage,
   onNavigationStateChange,
+  onRestart,
   startUrl,
 }: {
   injection?: string;
   onMessage?: (event: WebViewMessageEvent) => void;
   onNavigationStateChange?: (navigation: WebViewNavigation) => void;
+  // Called when the page opens again from startUrl.
+  onRestart?: () => void;
   startUrl: string;
 }) {
+  const webViewRef = useRef<WebView>(null);
+  const reopenedAt = useRef<number | undefined>(undefined);
   const [loadAttempt, setLoadAttempt] = useState(0);
+  const [stopped, setStopped] = useState(false);
+
+  const restart = () => {
+    onRestart?.();
+    setStopped(false);
+    setLoadAttempt((attempt) => attempt + 1);
+  };
+
+  // The phone can end the page's process, most often while another app is in front, and leave
+  // the view blank. iPhone reloads the page it was on; Android's dead view has to be replaced.
+  const onProcessGone = () => {
+    const now = Date.now();
+    if (!reopensByItself(reopenedAt.current, now)) {
+      setStopped(true);
+      return;
+    }
+    reopenedAt.current = now;
+    if (Platform.OS === 'ios') {
+      webViewRef.current?.reload();
+    } else {
+      restart();
+    }
+  };
 
   // Android writes the sign-in cookies to disk while the page is open, when the app
   // leaves the foreground, and when the page closes, so a swiped-away app keeps them.
@@ -764,6 +809,22 @@ function YouTubeTvWebView({
     };
   }, []);
 
+  const failure = (
+    <View style={styles.webLoading}>
+      <Text style={styles.webErrorTitle}>YouTube did not open</Text>
+      <Text style={styles.webErrorText}>
+        Check that this phone is online, then tap Retry.
+      </Text>
+      <View style={styles.webErrorAction}>
+        <ActionButton label="Retry" onPress={restart} />
+      </View>
+    </View>
+  );
+
+  if (stopped) {
+    return <View style={styles.webView}>{failure}</View>;
+  }
+
   // originWhitelist admits every URL so that allowVerifyNavigation drops disallowed
   // ones; the library opens whitelist misses with Linking.
   return (
@@ -776,24 +837,14 @@ function YouTubeTvWebView({
         Platform.OS !== 'ios'
       }
       key={loadAttempt}
+      onContentProcessDidTerminate={onProcessGone}
       onMessage={onMessage}
       onNavigationStateChange={onNavigationStateChange}
+      onRenderProcessGone={onProcessGone}
       onShouldStartLoadWithRequest={allowVerifyNavigation}
       originWhitelist={['*']}
-      renderError={() => (
-        <View style={styles.webLoading}>
-          <Text style={styles.webErrorTitle}>YouTube did not open</Text>
-          <Text style={styles.webErrorText}>
-            Check that this phone is online, then tap Retry.
-          </Text>
-          <View style={styles.webErrorAction}>
-            <ActionButton
-              label="Retry"
-              onPress={() => setLoadAttempt((attempt) => attempt + 1)}
-            />
-          </View>
-        </View>
-      )}
+      ref={webViewRef}
+      renderError={() => failure}
       renderLoading={() => (
         <View style={styles.webLoading}>
           <ActivityIndicator color="#1F6F55" size="large" />
@@ -911,6 +962,9 @@ function AccountView({
       <WebPageHeader onClose={onClose} title="Google Account" />
       <YouTubeTvWebView
         onNavigationStateChange={onNavigationStateChange}
+        onRestart={() => {
+          sawAccountsPage.current = false;
+        }}
         startUrl={startUrl}
       />
     </View>
@@ -1535,17 +1589,32 @@ const styles = StyleSheet.create({
   mapHeaderSpacer: {
     width: 82,
   },
+  mapBody: {
+    flex: 1,
+  },
+  mapBodyBeside: {
+    flexDirection: 'row',
+  },
   mapContainer: {
     backgroundColor: '#EDF2EF',
     flex: 1,
-    minHeight: 280,
   },
   mapActions: {
-    backgroundColor: '#FFFFFF',
-    borderTopColor: '#D8DEDA',
-    borderTopWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 18,
     paddingVertical: 16,
+  },
+  mapActionsBelow: {
+    borderTopColor: '#D8DEDA',
+    borderTopWidth: StyleSheet.hairlineWidth,
+    flexGrow: 0,
+    maxHeight: '65%',
+  },
+  mapActionsBeside: {
+    borderLeftColor: '#D8DEDA',
+    borderLeftWidth: StyleSheet.hairlineWidth,
+    flexGrow: 0,
+    flexShrink: 0,
+    width: 300,
   },
   mapSelectionLabel: {
     color: '#1F6F55',

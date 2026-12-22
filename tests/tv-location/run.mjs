@@ -10,12 +10,14 @@ import {
   accountControls,
   defaultButtonLabel,
   destinationFromStored,
+  mapBesideActions,
   pickerControls,
   resolveTvLocation,
   sessionStatusText,
   showUseDefaultOnStepOne,
 } from '../../app/tvLocation/destination.ts';
 import { createGeolocationInjection } from '../../app/tvLocation/geolocationInjection.ts';
+import { reopensByItself } from '../../app/webPage/recovery.ts';
 import {
   SIGN_IN_URL,
   SWITCH_ACCOUNT_URL,
@@ -144,6 +146,18 @@ assert.equal(showUseDefaultOnStepOne(undefined, undefined), false);
 assert.equal(showUseDefaultOnStepOne(ames, undefined), false);
 assert.equal(showUseDefaultOnStepOne(ames, ames), false);
 assert.equal(showUseDefaultOnStepOne(boise, ames), true);
+
+// The map sits beside its buttons on a sideways phone, never on an upright one, keyboard or not.
+assert.equal(mapBesideActions(640, 360), true);
+assert.equal(mapBesideActions(915, 412), true);
+assert.equal(mapBesideActions(360, 640), false);
+assert.equal(mapBesideActions(412, 300), false);
+assert.equal(mapBesideActions(800, 1280), false);
+
+// A page whose process ends opens again once, then waits for Retry when it ends again at once.
+assert.equal(reopensByItself(undefined, 1_000), true);
+assert.equal(reopensByItself(1_000, 2_000), false);
+assert.equal(reopensByItself(1_000, 31_000), true);
 
 // Account buttons and status line.
 assert.deepEqual(accountControls('signed-in'), { signIn: false, switchAccount: true, signOut: true });
@@ -285,6 +299,10 @@ for (const file of files) {
 }
 assert.ok(incognitoWebViews >= 1, 'source scan found the team player WebViews');
 assert.ok(!/\bincognito\b/.test(screenSource), 'TV Location WebViews never set incognito');
+
+// The saved points and the Google session stay out of Android cloud backup.
+const appJson = JSON.parse(readFileSync(path.join(appRoot, 'app.json'), 'utf8'));
+assert.equal(appJson.expo.android.allowBackup, false);
 
 // The account view carries no script and no credential field.
 const accountView = screenSource.slice(

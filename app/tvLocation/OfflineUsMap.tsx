@@ -1,7 +1,8 @@
 import { Asset } from 'expo-asset';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { WebView, WebViewMessageEvent } from 'react-native-webview';
+import { reopensByItself } from '../webPage/recovery.ts';
 
 type MapDestination = {
   label: string;
@@ -22,6 +23,11 @@ export function OfflineUsMap({
   const [assetUri, setAssetUri] = useState<string>();
   const [loadError, setLoadError] = useState(false);
   const [ready, setReady] = useState(false);
+  const selected = useRef<MapDestination | undefined>(undefined);
+  const reopenedAt = useRef<number | undefined>(undefined);
+  const [reopened, setReopened] = useState<{ count: number; start?: MapDestination }>({
+    count: 0,
+  });
 
   useEffect(() => {
     let active = true;
@@ -42,9 +48,23 @@ export function OfflineUsMap({
     };
   }, []);
 
-  const startLabel = destination?.label;
-  const startLatitude = destination?.latitude;
-  const startLongitude = destination?.longitude;
+  // The phone can end the map page's process and leave the view blank. The map opens again on the
+  // point picked so far.
+  const onProcessGone = () => {
+    const now = Date.now();
+    if (!reopensByItself(reopenedAt.current, now)) {
+      setLoadError(true);
+      return;
+    }
+    reopenedAt.current = now;
+    setReady(false);
+    setReopened(({ count }) => ({ count: count + 1, start: selected.current }));
+  };
+
+  const start = reopened.start ?? destination;
+  const startLabel = start?.label;
+  const startLatitude = start?.latitude;
+  const startLongitude = start?.longitude;
 
   const startPayload = useMemo(
     () =>
@@ -130,11 +150,12 @@ export function OfflineUsMap({
         ) {
           return;
         }
-        onChange({
+        selected.current = {
           label: payload.label.trim(),
           latitude: payload.latitude,
           longitude: payload.longitude,
-        });
+        };
+        onChange(selected.current);
       } catch {
         // Ignore messages that were not produced by the bundled map.
       }
@@ -170,7 +191,10 @@ export function OfflineUsMap({
         injectedJavaScript={afterLoadScript}
         injectedJavaScriptBeforeContentLoaded={beforeContentScript}
         javaScriptEnabled
+        key={reopened.count}
+        onContentProcessDidTerminate={onProcessGone}
         onMessage={onMessage}
+        onRenderProcessGone={onProcessGone}
         originWhitelist={['*']}
         overScrollMode="never"
         scrollEnabled={false}
