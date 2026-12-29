@@ -23,29 +23,15 @@
       "trustedHosts": []
     },
     {
-      "eventId": "401873117",
+      "eventId": "401873155",
       "gameDates": [
-        "2026-12-13"
+        "2026-12-28"
       ],
       "gameNumbers": [
         1
       ],
       "kind": "web",
-      "url": "https://gooz.aapmains.net/new-stream-embed/62549?ad=111",
-      "allowInsecureHttp": false,
-      "trustedHosts": [],
-      "source": "pipeline"
-    },
-    {
-      "eventId": "401873138",
-      "gameDates": [
-        "2026-12-20"
-      ],
-      "gameNumbers": [
-        1
-      ],
-      "kind": "web",
-      "url": "https://gooz.aapmains.net/new-stream-embed/63133?ad=111",
+      "url": "https://gooz.aapmains.net/new-stream-embed/63554?ad=111",
       "allowInsecureHttp": false,
       "trustedHosts": [],
       "source": "pipeline"
