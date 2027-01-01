@@ -25,15 +25,15 @@
     },
     {
       "sport": "football",
-      "eventId": "401874296",
+      "eventId": "401874320",
       "gameDates": [
-        "2026-12-19"
+        "2027-01-01"
       ],
       "gameNumbers": [
         1
       ],
       "kind": "web",
-      "url": "https://gooz.aapmains.net/new-stream-embed/62919?ad=111",
+      "url": "https://gooz.aapmains.net/new-stream-embed/63823?ad=111",
       "allowInsecureHttp": false,
       "trustedHosts": [],
       "source": "pipeline"
